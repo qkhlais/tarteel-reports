@@ -296,6 +296,10 @@ tr.total td{background:var(--sunk);font-weight:700;padding:11px 8px}
 .fl-out{margin-top:16px;display:grid;gap:10px}
 .fl-out .chk{align-items:flex-start;font-size:14px;line-height:1.7}
 .fl-out .chk input{margin-top:5px;flex:none}
+.who{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.who a{color:var(--accent);text-decoration:none;font-weight:600}
+.linkbtn{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 12px;cursor:pointer;font-size:12.5px}
+.linkbtn:hover{border-color:var(--accent);color:var(--accent)}
 .pdf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .pdf-msg{font-size:13px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -307,6 +311,10 @@ tr.total td{background:var(--sunk);font-weight:700;padding:11px 8px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="firebase-config.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <script>
 (() => {
@@ -464,7 +472,114 @@ function secStatus(s,d){
   return "";
 }
 
-async function initCaps(){ dbTried=true; loadLocal(); render(); }
+/* ================= Cloud: Firebase login + Firestore ================= */
+const CLOUD = !!(window.FIREBASE_CONFIG && window.firebase);
+let fb=null, me=null, authReady=!CLOUD, unsubReports=null;
+const isAdmin=()=>!!(me&&me.role==="admin");
+const canDept=dk=>!CLOUD||isAdmin()||(me&&me.dept===dk);
+const AUTH_ERR={"auth/invalid-credential":"البريد أو كلمة المرور غير صحيحة.","auth/wrong-password":"البريد أو كلمة المرور غير صحيحة.","auth/user-not-found":"البريد أو كلمة المرور غير صحيحة.","auth/invalid-email":"صيغة البريد غير صحيحة.","auth/too-many-requests":"محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة.","auth/network-request-failed":"تعذّر الاتصال، تحقق من الإنترنت.","auth/email-already-in-use":"هذا البريد مسجّل مسبقاً.","auth/weak-password":"كلمة المرور قصيرة، 6 أحرف على الأقل.","permission-denied":"ليست لديك صلاحية لهذا الإجراء."};
+const errMsg=e=>AUTH_ERR[e&&e.code]||"حدث خطأ، أعد المحاولة.";
+async function initCaps(){
+  dbTried=true;
+  if(!CLOUD){ loadLocal(); render(); return; }
+  firebase.initializeApp(window.FIREBASE_CONFIG);
+  fb={auth:firebase.auth(), db:firebase.firestore()};
+  fb.auth.onAuthStateChanged(async u=>{
+    if(unsubReports){ unsubReports(); unsubReports=null; }
+    reportsCache={}; cur=null; curData={};
+    if(!u){ me=null; authReady=true; render(); return; }
+    let prof={};
+    try{ const d=await fb.db.doc("users/"+u.uid).get(); prof=d.exists?d.data():{}; }catch(e){}
+    const adm=(window.ADMIN_EMAILS||[]).map(x=>String(x).toLowerCase().trim()).includes(String(u.email||"").toLowerCase()) || prof.role==="admin";
+    me={uid:u.uid, email:u.email, name:prof.name||u.email, role:adm?"admin":"manager", dept:prof.dept||null, noAccess:!adm&&!prof.dept};
+    authReady=true;
+    if(!me.noAccess){
+      let q=fb.db.collection("reports"); if(!adm) q=q.where("dept","==",me.dept);
+      unsubReports=q.onSnapshot(snap=>{
+        const next={}; snap.forEach(doc=>{ const v=doc.data(); if(v) next[doc.id]={...v,key:doc.id}; });
+        reportsCache=next;
+        if(cur && reportsCache[cur.key] && !saving && !saveTimer && !document.activeElement?.matches?.(".inp")){
+          const remote=reportsCache[cur.key].data||{}; if(JSON.stringify(remote)!==JSON.stringify(curData)) curData=JSON.parse(JSON.stringify(remote)); }
+        if(!document.activeElement?.matches?.(".inp,textarea,select")) render();
+      }, err=>{ toast(errMsg(err)); });
+    }
+    const back=sessionStorage.getItem("tarteel_after_login"); sessionStorage.removeItem("tarteel_after_login");
+    if(location.hash==="#login") location.hash=back||"home"; else render();
+  });
+}
+async function cloudSave(key,body){
+  body.updatedBy=me.uid; body.updatedByName=me.name;
+  await fb.db.doc("reports/"+key).set(body);
+}
+function viewLogin(){
+  return `<div class="start" style="max-width:440px;margin:30px auto">
+    <div style="text-align:center"><img src="${LOGO}" alt="ترتيل" style="width:90px"><h1 style="margin-top:6px">تسجيل الدخول</h1><div style="color:var(--muted);font-size:14px">منصة التقارير الشهرية</div></div>
+    <form id="lgForm" style="display:grid;gap:12px">
+      <label class="f">البريد الإلكتروني<input class="inp" id="lgEmail" type="email" dir="ltr" autocomplete="username" required></label>
+      <label class="f">كلمة المرور<input class="inp" id="lgPass" type="password" dir="ltr" autocomplete="current-password" required></label>
+      <button class="btn pri" id="lgBtn" type="submit">دخول</button>
+      <button class="btn" id="lgReset" type="button">نسيت كلمة المرور</button>
+      <div id="lgMsg" class="up-note" role="status"></div>
+    </form></div>`;
+}
+function bindLogin(){
+  const msg=$("#lgMsg");
+  $("#lgForm").onsubmit=async e=>{ e.preventDefault(); const b=$("#lgBtn"); b.disabled=true; msg.textContent="جارٍ الدخول…";
+    try{ await fb.auth.signInWithEmailAndPassword($("#lgEmail").value.trim(),$("#lgPass").value); msg.textContent=""; }
+    catch(err){ msg.textContent=errMsg(err); msg.className="up-warn"; } b.disabled=false; };
+  $("#lgReset").onclick=async()=>{ const em=$("#lgEmail").value.trim(); if(!em){ msg.textContent="اكتب بريدك أولاً ثم اضغط «نسيت كلمة المرور»."; return; }
+    try{ await fb.auth.sendPasswordResetEmail(em); msg.className="up-note"; msg.textContent="أُرسل رابط تعيين كلمة المرور إلى بريدك (تحقق من الرسائل غير المرغوبة)."; }
+    catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); } };
+}
+let usersCache=null, usersMsg="";
+function viewUsers(){
+  const rows=(usersCache||[]).map(u=>`<div class="arch-row"><span><b>${esc(u.name||"")}</b><br><small dir="ltr" style="color:var(--muted)">${esc(u.email||"")}</small></span>
+    <span><select class="inp" data-urole="${u.id}"><option value="manager" ${u.role!=="admin"?"selected":""}>مدير قسم</option><option value="admin" ${u.role==="admin"?"selected":""}>إدارة (يرى الكل)</option></select></span>
+    <span class="hide-s"><select class="inp" data-udept="${u.id}"><option value="">—</option>${Object.values(DEPTS).map(d=>`<option value="${d.key}" ${u.dept===d.key?"selected":""}>${d.name}</option>`).join("")}</select></span>
+    <span style="display:flex;gap:6px"><button class="btn" data-ureset="${esc(u.email||"")}">إعادة كلمة المرور</button><button class="btn" data-udel="${u.id}">إيقاف</button></span></div>`).join("");
+  return `<div class="start" style="max-width:none"><h1>المستخدمون</h1>
+    <div style="color:var(--muted);font-size:14px">أضف حساباً لكل مدير قسم. مدير القسم يرى تقارير قسمه فقط، والإدارة ترى كل التقارير.</div>
+    <form id="uForm" class="row">
+      <label class="f">الاسم<input class="inp" id="uName" required></label>
+      <label class="f">البريد<input class="inp" id="uEmail" type="email" dir="ltr" required></label>
+      <label class="f">كلمة مرور مؤقتة<input class="inp" id="uPass" type="text" dir="ltr" minlength="6" required></label>
+      <label class="f">الصلاحية<select class="inp" id="uRole"><option value="manager">مدير قسم</option><option value="admin">إدارة (يرى الكل)</option></select></label>
+      <label class="f">القسم<select class="inp" id="uDept">${Object.values(DEPTS).map(d=>`<option value="${d.key}">${d.name}</option>`).join("")}</select></label>
+      <div style="flex:none;align-self:end"><button class="btn pri" id="uAdd" type="submit">إضافة مستخدم</button></div>
+    </form><div id="uMsg" class="up-note" role="status">${esc(usersMsg)}</div>
+    <div class="arch">${usersCache==null?`<div class="arch-empty">جارٍ التحميل…</div>`:rows||`<div class="arch-empty">لا يوجد مستخدمون بعد.</div>`}</div></div>`;
+}
+async function loadUsers(){ try{ const s=await fb.db.collection("users").get(); usersCache=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name).localeCompare(String(b.name),"ar")); }catch(e){ usersCache=[]; toast(errMsg(e)); } if(route().page==="users") render(); }
+function bindUsers(){
+  if(usersCache==null){ loadUsers(); }
+  const msg=$("#uMsg");
+  $("#uForm").onsubmit=async e=>{ e.preventDefault(); const b=$("#uAdd"); b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ إنشاء الحساب…";
+    const name=$("#uName").value.trim(), email=$("#uEmail").value.trim(), pass=$("#uPass").value, role=$("#uRole").value, dept=$("#uDept").value;
+    try{
+      const sec=firebase.apps.find(a=>a.name==="sec")||firebase.initializeApp(window.FIREBASE_CONFIG,"sec");
+      const cred=await sec.auth().createUserWithEmailAndPassword(email,pass);
+      await fb.db.doc("users/"+cred.user.uid).set({name,email,role,dept:role==="admin"?null:dept,createdAt:Date.now()});
+      await sec.auth().signOut();
+      usersMsg=`أُنشئ حساب ${name}. أرسل له رابط المنصة والبريد وكلمة المرور المؤقتة.`; msg.textContent=usersMsg; usersCache=null; loadUsers();
+    }catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); }
+    b.disabled=false; };
+  app.querySelectorAll("[data-urole]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.urole).update({role:s.value}); toast("حُفظت الصلاحية"); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-udept]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.udept).update({dept:s.value||null}); toast("حُفظ القسم"); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-ureset]").forEach(b=>b.onclick=async()=>{ try{ await fb.auth.sendPasswordResetEmail(b.dataset.ureset); toast("أُرسل رابط تعيين كلمة المرور إلى "+b.dataset.ureset); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-udel]").forEach(b=>b.onclick=async()=>{
+    if(b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="تأكيد الإيقاف"; return; }
+    try{ await fb.db.doc("users/"+b.dataset.udel).delete(); toast("أُوقف الحساب"); usersCache=null; loadUsers(); }catch(e){ toast(errMsg(e)); } });
+}
+async function migrateLocal(){
+  const local=ls.get("tarteel_reports")||{}; let n=0;
+  for(const [k,v] of Object.entries(local)){
+    if(!v||!v.dept||!DEPTS[v.dept]||!v.data||!canDept(v.dept)) continue;
+    const ex=reportsCache[k]; if(ex&&(ex.updatedAt||0)>=(v.updatedAt||0)) continue;
+    const body={dept:v.dept,cal:v.cal,y:v.y,m:v.m,data:v.data,pct:v.pct||0,updatedAt:v.updatedAt||Date.now()};
+    try{ await cloudSave(k,body); n++; }catch(e){}
+  }
+  return n;
+}
 function loadLocal(){ reportsCache = ls.get("tarteel_reports")||{}; }
 
 function scheduleSave(){
@@ -478,10 +593,7 @@ async function doSave(){
   saving=true;
   const body = {dept:cur.dk, cal:cur.cal, y:cur.y, m:cur.m, data:JSON.parse(JSON.stringify(curData)), pct:completion(cur.dk,curData), updatedAt:Date.now()};
   try{
-    if(db){
-      if(user){ try{ body.updatedBy = await user.id(); }catch(e){} }
-      await db.doc("reports/"+cur.key).set(body);
-    } else {
+    if(CLOUD){ await cloudSave(cur.key, body); } else {
       const all = ls.get("tarteel_reports")||{}; all[cur.key]={...body,key:cur.key}; ls.set("tarteel_reports",all);
     }
     reportsCache[cur.key]={...body,key:cur.key};
@@ -517,6 +629,8 @@ function ensureCur(dk){
 function route(){
   const h=(location.hash||"#home").slice(1);
   if(h==="home"||!h) return {page:"home"};
+  if(h==="login") return {page:"login"};
+  if(h==="users") return {page:"users"};
   const m=h.match(/^(res|media)(?:-(\d|view|files))?$/);
   if(!m) return {page:"home"};
   if(m[2]==="files" && m[1]!=="media") return {page:"start",dk:m[1]};
@@ -531,13 +645,21 @@ function render(){
   app.removeAttribute("data-dept");
   if(r.dk) app.setAttribute("data-dept", DEPTS[r.dk].dept);
   let body="";
-  if(r.page==="home") body=viewHome();
+  if(CLOUD && !authReady){ app.innerHTML=`<main class="wrap"><div class="arch-empty">جارٍ التحميل…</div></main>`; return; }
+  if(CLOUD && !me && r.page!=="login"){ if(location.hash&&location.hash!=="#login") sessionStorage.setItem("tarteel_after_login",location.hash.slice(1)); location.replace("#login"); return; }
+  if(CLOUD && me && r.page==="login"){ location.replace("#home"); return; }
+  if(r.dk && !canDept(r.dk)){ location.replace("#home"); return; }
+  if(r.page==="users" && !isAdmin()){ location.replace("#home"); return; }
+  if(r.page==="login") body=viewLogin();
+  else if(r.page==="users") body=viewUsers();
+  else if(CLOUD && me && me.noAccess) body=`<div class="start"><h1>لا يوجد قسم مرتبط بحسابك</h1><div>تواصل مع إدارة المنصة لإضافة قسمك.</div></div>`;
+  else if(r.page==="home") body=viewHome();
   else if(r.page==="start") body=viewStart(r.dk);
   else if(!ensureCur(r.dk)){ location.replace("#"+r.dk); return; }
   else if(r.page==="sec") body=viewSection(r.dk,r.sid);
   else if(r.page==="view") body=viewReport(r.dk);
   else if(r.page==="files") body=viewFiles(r.dk);
-  app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home")?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
+  app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home"&&!CLOUD)?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
   bind(r);
   paintSave();
 }
@@ -548,13 +670,14 @@ function header(r){
   if(d){ crumbs+=` › <a href="#${r.dk}">${d.name}</a>`; if(cur&&cur.dk===r.dk&&r.page!=="start") crumbs+=` › <span>${monthName(cur.cal,cur.m)} ${cur.y}${cur.cal==="h"?"هـ":"م"}</span>`; }
   return `<header class="top"><div class="top-in">
     <a class="brand" href="#home"><img class="brand-logo" src="${LOGO}" alt="ترتيل"><span class="brand-txt"><b>منصة التقارير الشهرية</b><span>${ASSOC}</span></span></a>
-    <nav class="crumbs">${crumbs}${(r.page==="sec"||r.page==="view"||r.page==="files")?`<span id="saveState" class="save"></span>`:""}</nav>
+    <nav class="crumbs">${CLOUD&&!me?"":crumbs}${(r.page==="sec"||r.page==="view"||r.page==="files")?`<span id="saveState" class="save"></span>`:""}</nav>
+    ${CLOUD&&me?`<div class="who"><span>${esc(me.name)}${isAdmin()?" · الإدارة":me.dept&&DEPTS[me.dept]?" · "+DEPTS[me.dept].short:""}</span>${isAdmin()?`<a href="#users">المستخدمون</a>`:""}<button class="linkbtn" id="logout">خروج</button></div>`:""}
   </div></header>`;
 }
 
 function viewHome(){
   const list=Object.values(reportsCache).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
-  const cards=Object.values(DEPTS).map(d=>{
+  const cards=Object.values(DEPTS).filter(d=>canDept(d.key)).map(d=>{
     const n=list.filter(x=>x.dept===d.key).length;
     return `<a class="dept" href="#${d.key}" data-dept="${d.dept}">
       <h2>${d.name}</h2>
@@ -573,7 +696,7 @@ function viewHome(){
     <div class="lic">مصرحة بالمركز الوطني لتنمية القطاع غير الربحي برقم (3362)</div></section>
     <div class="depts">${cards}</div>
     <h3 class="h3">التقارير المحفوظة</h3>
-    <div class="tools" style="margin:0 0 12px"><button class="btn" id="bkOut">حفظ نسخة احتياطية</button><label class="btn" for="bkIn" style="cursor:pointer">استيراد نسخة أو تقرير</label><input type="file" id="bkIn" accept=".json,application/json" hidden></div>
+    <div class="tools" style="margin:0 0 12px">${CLOUD&&Object.keys(ls.get("tarteel_reports")||{}).length?`<button class="btn pri" id="mig">نقل التقارير المحفوظة على هذا الجهاز إلى السحابة</button>`:""}<button class="btn" id="bkOut">حفظ نسخة احتياطية</button><label class="btn" for="bkIn" style="cursor:pointer">استيراد نسخة أو تقرير</label><input type="file" id="bkIn" accept=".json,application/json" hidden></div>
     <div class="arch"><div class="arch-row head"><span>القسم</span><span>الشهر</span><span class="hide-s">الاكتمال</span><span></span></div>${rows}</div>`;
 }
 
@@ -1154,11 +1277,17 @@ function bindFiles(r){
 /* ================= Events ================= */
 function bind(r){
   app.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{ const p=parseKey(b.dataset.open); openReport(p.dk,p.cal,p.y,p.m); location.hash=`${p.dk}-${b.dataset.to}`; });
-  if(r.page==="home"){
+  const lo=$("#logout"); if(lo) lo.onclick=()=>fb.auth.signOut();
+  if(r.page==="login"){ bindLogin(); return; }
+  if(r.page==="users"){ bindUsers(); return; }
+  if(r.page==="home" && $("#mig")){ $("#mig").onclick=async()=>{ const b=$("#mig"); b.disabled=true; b.textContent="جارٍ النقل…"; const n=await migrateLocal(); toast(n?`نُقل ${n} تقرير إلى السحابة`:"لا توجد تقارير أحدث لنقلها"); b.disabled=false; b.textContent="نقل التقارير المحفوظة على هذا الجهاز إلى السحابة"; }; }
+  if(r.page==="home" && $("#bkOut")){
     $("#bkOut").onclick=()=>{ const blob=new Blob([JSON.stringify(reportsCache,null,1)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="تقارير-ترتيل-"+todayISO()+".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); };
     $("#bkIn").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; try{ const obj=JSON.parse(await f.text()); let n=0;
         Object.entries(obj).forEach(([k,v])=>{ if(v&&v.dept&&DEPTS[v.dept]&&v.data){ const ex=reportsCache[k]; if(!ex||(v.updatedAt||0)>=(ex.updatedAt||0)){ reportsCache[k]={...v,key:k}; n++; } } });
-        ls.set("tarteel_reports",reportsCache); toast(n?`استُورد ${n} تقرير`:"لا توجد تقارير أحدث في الملف"); render(); }catch(err){ toast("الملف غير صالح"); } };
+        if(CLOUD){ for(const [k,v] of Object.entries(obj)){ if(v&&v.dept&&DEPTS[v.dept]&&v.data&&canDept(v.dept)){ try{ await cloudSave(k,{dept:v.dept,cal:v.cal,y:v.y,m:v.m,data:v.data,pct:v.pct||0,updatedAt:v.updatedAt||Date.now()}); }catch(e){ n--; } } } }
+        else ls.set("tarteel_reports",reportsCache);
+        toast(n?`استُورد ${n} تقرير`:"لا توجد تقارير أحدث في الملف"); render(); }catch(err){ toast("الملف غير صالح"); } };
   }
   if(r.page==="start"){
     const calSel=$("#st-cal");

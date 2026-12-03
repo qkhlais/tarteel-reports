@@ -1,0 +1,28 @@
+rules_version = '2';
+// قواعد حماية بيانات منصة التقارير. استبدل admin@example.com ببريد مدير المنصة (نفس ما في firebase-config.js)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isAdmin() {
+      return signedIn() && (request.auth.token.email in ['admin@example.com']
+        || (hasProfile() && profile().role == 'admin'));
+    }
+    function myDept() { return hasProfile() ? profile().dept : null; }
+
+    // المستخدمون: كل شخص يقرأ ملفه، والإدارة فقط تضيف وتعدّل
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // التقارير: مدير القسم يقرأ ويكتب تقارير قسمه فقط، والإدارة كل شيء
+    match /reports/{rid} {
+      allow read: if isAdmin() || (myDept() != null && resource.data.dept == myDept());
+      allow create: if isAdmin() || (myDept() != null && request.resource.data.dept == myDept());
+      allow update: if isAdmin() || (myDept() != null && resource.data.dept == myDept() && request.resource.data.dept == myDept());
+      allow delete: if isAdmin();
+    }
+  }
+}
