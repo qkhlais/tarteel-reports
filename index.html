@@ -300,6 +300,9 @@ tr.total td{background:var(--sunk);font-weight:700;padding:11px 8px}
 .who a{color:var(--accent);text-decoration:none;font-weight:600}
 .linkbtn{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 12px;cursor:pointer;font-size:12.5px}
 .linkbtn:hover{border-color:var(--accent);color:var(--accent)}
+a.btn{text-decoration:none;display:inline-block;text-align:center}
+a.btn:not(.pri){color:var(--ink)}
+.pend{display:inline-block;background:var(--warn-soft);color:var(--warn);border-radius:999px;padding:0 8px;font-size:11.5px;font-weight:600}
 .pdf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .pdf-msg{font-size:13px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -474,9 +477,10 @@ function secStatus(s,d){
 
 /* ================= Cloud: Firebase login + Firestore ================= */
 const CLOUD = !!(window.FIREBASE_CONFIG && window.firebase);
-let fb=null, me=null, authReady=!CLOUD, unsubReports=null;
+let fb=null, me=null, authReady=!CLOUD, unsubReports=null, pendingProfile=null;
 const isAdmin=()=>!!(me&&me.role==="admin");
 const canDept=dk=>!CLOUD||isAdmin()||(me&&me.dept===dk);
+const showDept=dk=>!CLOUD||!me||canDept(dk);
 const AUTH_ERR={"auth/invalid-credential":"البريد أو كلمة المرور غير صحيحة.","auth/wrong-password":"البريد أو كلمة المرور غير صحيحة.","auth/user-not-found":"البريد أو كلمة المرور غير صحيحة.","auth/invalid-email":"صيغة البريد غير صحيحة.","auth/too-many-requests":"محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة.","auth/network-request-failed":"تعذّر الاتصال، تحقق من الإنترنت.","auth/email-already-in-use":"هذا البريد مسجّل مسبقاً.","auth/weak-password":"كلمة المرور قصيرة، 6 أحرف على الأقل.","permission-denied":"ليست لديك صلاحية لهذا الإجراء."};
 const errMsg=e=>AUTH_ERR[e&&e.code]||"حدث خطأ، أعد المحاولة.";
 async function initCaps(){
@@ -489,9 +493,10 @@ async function initCaps(){
     reportsCache={}; cur=null; curData={};
     if(!u){ me=null; authReady=true; render(); return; }
     let prof={};
+    if(pendingProfile){ try{ await fb.db.doc("users/"+u.uid).set(pendingProfile); }catch(e){} pendingProfile=null; }
     try{ const d=await fb.db.doc("users/"+u.uid).get(); prof=d.exists?d.data():{}; }catch(e){}
     const adm=(window.ADMIN_EMAILS||[]).map(x=>String(x).toLowerCase().trim()).includes(String(u.email||"").toLowerCase()) || prof.role==="admin";
-    me={uid:u.uid, email:u.email, name:prof.name||u.email, role:adm?"admin":"manager", dept:prof.dept||null, noAccess:!adm&&!prof.dept};
+    me={uid:u.uid, email:u.email, name:prof.name||u.email, role:adm?"admin":"manager", dept:prof.dept||null, requested:prof.requestedDept||null, noAccess:!adm&&(!prof.dept||prof.role==="pending")};
     authReady=true;
     if(!me.noAccess){
       let q=fb.db.collection("reports"); if(!adm) q=q.where("dept","==",me.dept);
@@ -504,13 +509,36 @@ async function initCaps(){
       }, err=>{ toast(errMsg(err)); });
     }
     const back=sessionStorage.getItem("tarteel_after_login"); sessionStorage.removeItem("tarteel_after_login");
-    if(location.hash==="#login") location.hash=back||"home"; else render();
+    if(location.hash==="#login"||location.hash==="#register") location.hash=back||"home"; else render();
   });
 }
 async function cloudSave(key,body){
   body.updatedBy=me.uid; body.updatedByName=me.name;
   await fb.db.doc("reports/"+key).set(body);
 }
+function viewRegister(){
+  return `<div class="start" style="max-width:460px;margin:30px auto">
+    <div style="text-align:center"><img src="${LOGO}" alt="ترتيل" style="width:90px"><h1 style="margin-top:6px">إنشاء حساب</h1><div style="color:var(--muted);font-size:14px">بعد التسجيل تعتمد إدارة المنصة حسابك وتربطه بقسمك.</div></div>
+    <form id="rgForm" style="display:grid;gap:12px">
+      <label class="f">الاسم<input class="inp" id="rgName" autocomplete="name" required></label>
+      <label class="f">البريد الإلكتروني<input class="inp" id="rgEmail" type="email" dir="ltr" autocomplete="username" required></label>
+      <label class="f">كلمة المرور (6 أحرف على الأقل)<input class="inp" id="rgPass" type="password" dir="ltr" minlength="6" autocomplete="new-password" required></label>
+      <label class="f">القسم<select class="inp" id="rgDept">${Object.values(DEPTS).map(d=>`<option value="${d.key}">${d.name}</option>`).join("")}</select></label>
+      <button class="btn pri" id="rgBtn" type="submit">إنشاء الحساب</button>
+      <a class="btn" href="#login" style="text-align:center;text-decoration:none">عندي حساب، تسجيل الدخول</a>
+      <div id="rgMsg" class="up-note" role="status"></div>
+    </form></div>`;
+}
+function bindRegister(){
+  const msg=$("#rgMsg");
+  $("#rgForm").onsubmit=async e=>{ e.preventDefault(); const b=$("#rgBtn"); b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ إنشاء الحساب…";
+    const name=$("#rgName").value.trim(), email=$("#rgEmail").value.trim(), dept=$("#rgDept").value;
+    try{
+      pendingProfile={name,email,role:"pending",dept:null,requestedDept:dept,createdAt:Date.now()};
+      await fb.auth.createUserWithEmailAndPassword(email,$("#rgPass").value);
+    }catch(err){ pendingProfile=null; msg.className="up-warn"; msg.textContent=errMsg(err); b.disabled=false; } };
+}
+
 function viewLogin(){
   return `<div class="start" style="max-width:440px;margin:30px auto">
     <div style="text-align:center"><img src="${LOGO}" alt="ترتيل" style="width:90px"><h1 style="margin-top:6px">تسجيل الدخول</h1><div style="color:var(--muted);font-size:14px">منصة التقارير الشهرية</div></div>
@@ -519,6 +547,7 @@ function viewLogin(){
       <label class="f">كلمة المرور<input class="inp" id="lgPass" type="password" dir="ltr" autocomplete="current-password" required></label>
       <button class="btn pri" id="lgBtn" type="submit">دخول</button>
       <button class="btn" id="lgReset" type="button">نسيت كلمة المرور</button>
+      <a class="btn" href="#register" style="text-align:center;text-decoration:none">ليس لديك حساب؟ إنشاء حساب</a>
       <div id="lgMsg" class="up-note" role="status"></div>
     </form></div>`;
 }
@@ -533,10 +562,11 @@ function bindLogin(){
 }
 let usersCache=null, usersMsg="";
 function viewUsers(){
-  const rows=(usersCache||[]).map(u=>`<div class="arch-row"><span><b>${esc(u.name||"")}</b><br><small dir="ltr" style="color:var(--muted)">${esc(u.email||"")}</small></span>
-    <span><select class="inp" data-urole="${u.id}"><option value="manager" ${u.role!=="admin"?"selected":""}>مدير قسم</option><option value="admin" ${u.role==="admin"?"selected":""}>إدارة (يرى الكل)</option></select></span>
-    <span class="hide-s"><select class="inp" data-udept="${u.id}"><option value="">—</option>${Object.values(DEPTS).map(d=>`<option value="${d.key}" ${u.dept===d.key?"selected":""}>${d.name}</option>`).join("")}</select></span>
-    <span style="display:flex;gap:6px"><button class="btn" data-ureset="${esc(u.email||"")}">إعادة كلمة المرور</button><button class="btn" data-udel="${u.id}">إيقاف</button></span></div>`).join("");
+  const list=(usersCache||[]).slice().sort((a,b)=>(b.role==="pending")-(a.role==="pending"));
+  const rows=list.map(u=>`<div class="arch-row"><span><b>${esc(u.name||"")}</b>${u.role==="pending"?` <span class="pend">بانتظار الاعتماد${u.requestedDept&&DEPTS[u.requestedDept]?" · "+DEPTS[u.requestedDept].short:""}</span>`:""}<br><small dir="ltr" style="color:var(--muted)">${esc(u.email||"")}</small></span>
+    <span><select class="inp" data-urole="${u.id}">${u.role==="pending"?`<option value="pending" selected>بانتظار الاعتماد</option>`:""}<option value="manager" ${u.role==="manager"?"selected":""}>مدير قسم</option><option value="admin" ${u.role==="admin"?"selected":""}>إدارة (يرى الكل)</option></select></span>
+    <span class="hide-s"><select class="inp" data-udept="${u.id}"><option value="">—</option>${Object.values(DEPTS).map(d=>`<option value="${d.key}" ${(u.dept||u.requestedDept)===d.key?"selected":""}>${d.name}</option>`).join("")}</select></span>
+    <span style="display:flex;gap:6px;flex-wrap:wrap">${u.role==="pending"?`<button class="btn pri" data-uok="${u.id}" data-udept0="${esc(u.requestedDept||"")}">اعتماد</button>`:""}<button class="btn" data-ureset="${esc(u.email||"")}">إعادة كلمة المرور</button><button class="btn" data-udel="${u.id}">إيقاف</button></span></div>`).join("");
   return `<div class="start" style="max-width:none"><h1>المستخدمون</h1>
     <div style="color:var(--muted);font-size:14px">أضف حساباً لكل مدير قسم. مدير القسم يرى تقارير قسمه فقط، والإدارة ترى كل التقارير.</div>
     <form id="uForm" class="row">
@@ -565,6 +595,9 @@ function bindUsers(){
     b.disabled=false; };
   app.querySelectorAll("[data-urole]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.urole).update({role:s.value}); toast("حُفظت الصلاحية"); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-udept]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.udept).update({dept:s.value||null}); toast("حُفظ القسم"); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-uok]").forEach(b=>b.onclick=async()=>{ const sel=app.querySelector(`[data-udept="${b.dataset.uok}"]`); const dept=(sel&&sel.value)||b.dataset.udept0;
+    if(!dept){ toast("اختر القسم أولاً"); return; }
+    try{ await fb.db.doc("users/"+b.dataset.uok).update({role:"manager",dept}); toast("اعتُمد الحساب"); usersCache=null; loadUsers(); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-ureset]").forEach(b=>b.onclick=async()=>{ try{ await fb.auth.sendPasswordResetEmail(b.dataset.ureset); toast("أُرسل رابط تعيين كلمة المرور إلى "+b.dataset.ureset); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-udel]").forEach(b=>b.onclick=async()=>{
     if(b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="تأكيد الإيقاف"; return; }
@@ -630,6 +663,7 @@ function route(){
   const h=(location.hash||"#home").slice(1);
   if(h==="home"||!h) return {page:"home"};
   if(h==="login") return {page:"login"};
+  if(h==="register") return {page:"register"};
   if(h==="users") return {page:"users"};
   const m=h.match(/^(res|media)(?:-(\d|view|files))?$/);
   if(!m) return {page:"home"};
@@ -646,13 +680,14 @@ function render(){
   if(r.dk) app.setAttribute("data-dept", DEPTS[r.dk].dept);
   let body="";
   if(CLOUD && !authReady){ app.innerHTML=`<main class="wrap"><div class="arch-empty">جارٍ التحميل…</div></main>`; return; }
-  if(CLOUD && !me && r.page!=="login"){ if(location.hash&&location.hash!=="#login") sessionStorage.setItem("tarteel_after_login",location.hash.slice(1)); location.replace("#login"); return; }
-  if(CLOUD && me && r.page==="login"){ location.replace("#home"); return; }
+  if(CLOUD && !me && !["home","login","register"].includes(r.page)){ sessionStorage.setItem("tarteel_after_login",location.hash.slice(1)); location.replace("#login"); return; }
+  if(CLOUD && me && (r.page==="login"||r.page==="register")){ location.replace("#home"); return; }
   if(r.dk && !canDept(r.dk)){ location.replace("#home"); return; }
   if(r.page==="users" && !isAdmin()){ location.replace("#home"); return; }
   if(r.page==="login") body=viewLogin();
+  else if(r.page==="register") body=viewRegister();
   else if(r.page==="users") body=viewUsers();
-  else if(CLOUD && me && me.noAccess) body=`<div class="start"><h1>لا يوجد قسم مرتبط بحسابك</h1><div>تواصل مع إدارة المنصة لإضافة قسمك.</div></div>`;
+  else if(CLOUD && me && me.noAccess) body=`<div class="start"><h1>حسابك بانتظار اعتماد الإدارة</h1><div>سُجّل حسابك${me.requested&&DEPTS[me.requested]?` وطلبت ${DEPTS[me.requested].name}`:""}. بعد أن تعتمده إدارة المنصة وتربطه بقسمك، تظهر لك تقارير القسم هنا.</div></div>`;
   else if(r.page==="home") body=viewHome();
   else if(r.page==="start") body=viewStart(r.dk);
   else if(!ensureCur(r.dk)){ location.replace("#"+r.dk); return; }
@@ -671,13 +706,14 @@ function header(r){
   return `<header class="top"><div class="top-in">
     <a class="brand" href="#home"><img class="brand-logo" src="${LOGO}" alt="ترتيل"><span class="brand-txt"><b>منصة التقارير الشهرية</b><span>${ASSOC}</span></span></a>
     <nav class="crumbs">${CLOUD&&!me?"":crumbs}${(r.page==="sec"||r.page==="view"||r.page==="files")?`<span id="saveState" class="save"></span>`:""}</nav>
+    ${CLOUD&&!me&&authReady?`<div class="who"><a href="#login">تسجيل الدخول</a><a href="#register">إنشاء حساب</a></div>`:""}
     ${CLOUD&&me?`<div class="who"><span>${esc(me.name)}${isAdmin()?" · الإدارة":me.dept&&DEPTS[me.dept]?" · "+DEPTS[me.dept].short:""}</span>${isAdmin()?`<a href="#users">المستخدمون</a>`:""}<button class="linkbtn" id="logout">خروج</button></div>`:""}
   </div></header>`;
 }
 
 function viewHome(){
   const list=Object.values(reportsCache).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
-  const cards=Object.values(DEPTS).filter(d=>canDept(d.key)).map(d=>{
+  const cards=Object.values(DEPTS).filter(d=>showDept(d.key)).map(d=>{
     const n=list.filter(x=>x.dept===d.key).length;
     return `<a class="dept" href="#${d.key}" data-dept="${d.dept}">
       <h2>${d.name}</h2>
@@ -692,12 +728,12 @@ function viewHome(){
       <span style="display:flex;gap:6px"><button class="btn" data-open="${x.key}" data-to="1">تعديل</button><button class="btn" data-open="${x.key}" data-to="view">عرض</button></span></div>`;
   }).join("") : `<div class="arch-empty">لا توجد تقارير محفوظة بعد. اختر القسم أعلاه وابدأ أول تقرير؛ يُحفظ تلقائياً أثناء الكتابة.</div>`;
   return `<section class="hero"><div><h1>التقرير الشهري للأقسام</h1>
-    <p>اختر القسم، ثم الشهر، وعبّئ كل محور في صفحته. ستجد بجانب كل محور اقتراحات جاهزة تضغط عليها لتُضاف، وزر يحسب المؤشرات من بياناتك.</p></div>
+    ${CLOUD&&!me?`<div class="tools" style="margin:0 0 10px"><a class="btn pri" href="#login">تسجيل الدخول</a><a class="btn" href="#register">إنشاء حساب</a></div>`:""}<p>اختر القسم، ثم الشهر، وعبّئ كل محور في صفحته. ستجد بجانب كل محور اقتراحات جاهزة تضغط عليها لتُضاف، وزر يحسب المؤشرات من بياناتك.</p></div>
     <div class="lic">مصرحة بالمركز الوطني لتنمية القطاع غير الربحي برقم (3362)</div></section>
     <div class="depts">${cards}</div>
-    <h3 class="h3">التقارير المحفوظة</h3>
+    ${CLOUD&&!me?"":`<h3 class="h3">التقارير المحفوظة</h3>
     <div class="tools" style="margin:0 0 12px">${CLOUD&&Object.keys(ls.get("tarteel_reports")||{}).length?`<button class="btn pri" id="mig">نقل التقارير المحفوظة على هذا الجهاز إلى السحابة</button>`:""}<button class="btn" id="bkOut">حفظ نسخة احتياطية</button><label class="btn" for="bkIn" style="cursor:pointer">استيراد نسخة أو تقرير</label><input type="file" id="bkIn" accept=".json,application/json" hidden></div>
-    <div class="arch"><div class="arch-row head"><span>القسم</span><span>الشهر</span><span class="hide-s">الاكتمال</span><span></span></div>${rows}</div>`;
+    <div class="arch"><div class="arch-row head"><span>القسم</span><span>الشهر</span><span class="hide-s">الاكتمال</span><span></span></div>${rows}</div>`}`;
 }
 
 function viewStart(dk){
@@ -1279,6 +1315,7 @@ function bind(r){
   app.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{ const p=parseKey(b.dataset.open); openReport(p.dk,p.cal,p.y,p.m); location.hash=`${p.dk}-${b.dataset.to}`; });
   const lo=$("#logout"); if(lo) lo.onclick=()=>fb.auth.signOut();
   if(r.page==="login"){ bindLogin(); return; }
+  if(r.page==="register"){ bindRegister(); return; }
   if(r.page==="users"){ bindUsers(); return; }
   if(r.page==="home" && $("#mig")){ $("#mig").onclick=async()=>{ const b=$("#mig"); b.disabled=true; b.textContent="جارٍ النقل…"; const n=await migrateLocal(); toast(n?`نُقل ${n} تقرير إلى السحابة`:"لا توجد تقارير أحدث لنقلها"); b.disabled=false; b.textContent="نقل التقارير المحفوظة على هذا الجهاز إلى السحابة"; }; }
   if(r.page==="home" && $("#bkOut")){
