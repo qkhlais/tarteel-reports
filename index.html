@@ -355,7 +355,7 @@ const DEPTS = {
     chips:{name:["كفالة حلقة تحفيظ","كفالة معلم قرآن","برنامج الحافظ المتقن","مسابقة حفظ القرآن السنوية","تجهيز الحلقات بوسائل تعليمية","نقل الطلاب إلى الحلقات","برنامج الإجازة بالسند","حقيبة الطالب الحافظ","وقف تعليم القرآن"],
            entity:["مؤسسة الملك عبدالعزيز (الأوقاف)","منصة إحسان","منصة جود الإسكان","مؤسسة مانحة","شركة (مسؤولية اجتماعية)","فاعل خير","بنك (مسؤولية اجتماعية)","وزارة الشؤون الإسلامية"]},
     ai:true, tips:["اذكر الفرص التي رُفعت فعلاً، ولو لم يصل الرد.","«مستجد» = رُفعت هذا الشهر، «قيد التنفيذ» = تمت الموافقة وبدأ الصرف."]},
-   {id:"4", type:"table", title:"الإيرادات والتبرعات", sub:"المبالغ المحصّلة فعلياً خلال الشهر حسب النوع. الإجمالي يُحسب تلقائياً.", fixed:["التبرعات العامة","الزكاة","الوقف","الشراكات والدعم المؤسسي","إيرادات أخرى"], total:"amount",
+   {id:"4", type:"table", title:"الإيرادات والتبرعات", donlink:true, sub:"المبالغ المحصّلة فعلياً خلال الشهر حسب النوع. الإجمالي يُحسب تلقائياً.", fixed:["التبرعات العامة","الزكاة","الوقف","الشراكات والدعم المؤسسي","إيرادات أخرى"], total:"amount",
     cols:[{k:"type",l:"نوع الإيراد",t:"fixed"},{k:"amount",l:"المبلغ",s:"ريال",t:"number"},{k:"notes",l:"ملاحظات"}],
     chips:{notes:["عبر منصة إحسان","عبر رابط التبرع بالموقع","تحويلات بنكية مباشرة","حملة رمضان","متجر الجمعية الإلكتروني","استقطاع شهري","بموجب اتفاقية الشراكة"]},
     tips:["أدخل المبلغ المحصّل لا المتعهَّد به.","اكتب في الملاحظات قناة التحصيل؛ يساعد ذلك في المقارنة الشهرية."]},
@@ -667,7 +667,6 @@ function route(){
   if(h==="users") return {page:"users"};
   const m=h.match(/^(res|media)(?:-(\d|view|files))?$/);
   if(!m) return {page:"home"};
-  if(m[2]==="files" && m[1]!=="media") return {page:"start",dk:m[1]};
   return {page: m[2]? (m[2]==="view"?"view":m[2]==="files"?"files":"sec") : "start", dk:m[1], sid:m[2]};
 }
 window.addEventListener("hashchange",()=>{ render(); window.scrollTo(0,0); });
@@ -693,7 +692,7 @@ function render(){
   else if(!ensureCur(r.dk)){ location.replace("#"+r.dk); return; }
   else if(r.page==="sec") body=viewSection(r.dk,r.sid);
   else if(r.page==="view") body=viewReport(r.dk);
-  else if(r.page==="files") body=viewFiles(r.dk);
+  else if(r.page==="files") body= r.dk==="res"? viewDonations(r.dk) : viewFiles(r.dk);
   app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home"&&!CLOUD)?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
   bind(r);
   paintSave();
@@ -762,7 +761,7 @@ function rail(dk,active){
   return `<nav class="rail" id="rail"><div class="rail-h"><b>${d.short}</b><span>${monthName(cur.cal,cur.m)} ${cur.y}${cur.cal==="h"?"هـ":"م"} · <span class="num" id="pctTxt">${completion(dk,curData)}٪</span></span></div>
    ${d.sections.map(s=>`<a href="#${dk}-${s.id}" class="${s.id===active?"on ":""}${secStatus(s,curData)}" data-sid="${s.id}"><span class="dot num">${s.id}</span><span>${s.title}</span></a>`).join("")}
    <div class="sep"></div>
-   ${dk==="media"?`<a href="#${dk}-files" class="${active==="files"?"on":""}"><span class="dot">⬆</span><span>تحليل ملفات المنصات</span></a>`:""}
+   <a href="#${dk}-files" class="${active==="files"?"on":""}"><span class="dot">⬆</span><span>${dk==="media"?"تحليل ملفات المنصات":"تحليل ملف التبرعات"}</span></a>
    <a href="#${dk}-view" class="${active==="view"?"on":""}"><span class="dot">▤</span><span>عرض التقرير كاملاً</span></a></nav>`;
 }
 function paintRail(){
@@ -826,6 +825,7 @@ function secBody(d,s){
     const tot = totals.length? `<tr class="total"><td></td>${s.cols.map(c=>totals.includes(c.k)?`<td class="num" id="tot-${c.k}">${fmt(sumCol(curData,s.id,c.k))}${c.s?" "+c.s:""}</td>`:(c.t==="fixed"?`<td>الإجمالي</td>`:`<td></td>`)).join("")}<td></td></tr>`:"";
     return `<div class="tbl-wrap"><table><thead>${head}</thead><tbody>${body}${tot}</tbody></table></div>
       <div class="tools">${(!s.fixed||s.extra)?`<button class="btn" id="addRow">+ إضافة سطر</button>`:""}${s.ai&&sample?`<button class="btn ai" data-ai="1">✦ اقترح لي صفوفاً مناسبة</button>`:""}</div>
+      ${s.donlink?`<div class="up-row"><b>عندك ملف تقرير التبرعات من المتجر؟</b><a class="btn pri" href="#res-files">تحليل ملف التبرعات</a><small>ارفع الملف وتُعبّأ الإيرادات وإجمالي التبرعات وعدد المتبرعين والتحديات تلقائياً.</small></div>`:""}
       ${s.upload?`<div class="up-row"><b>عندك ملفات Excel أو CSV من المنصات؟</b><a class="btn pri" href="#media-files">تحليل ملفات المنصات</a><small>ارفع ملفات التصدير مرة واحدة، وتُعبّأ المؤشرات والمنصات وأبرز الأعمال والإنجازات تلقائياً.</small></div>`:""}`;
   }
   if(s.type==="list"){
@@ -1310,6 +1310,138 @@ function bindFiles(r){
   bindFiles2();
 }
 
+/* ================= Donations file analysis (#res-files) ================= */
+const DK={
+  amount:["قيمة التبرع","قيمة_التبرع","المبلغ","مبلغ التبرع","القيمة","amount","total"],
+  status:["الحالة","حالة الطلب","حالة التبرع","status"],
+  date:["تاريخ التبرع","تاريخ_التبرع","التاريخ","تاريخ","date","created"],
+  phone:["الجوال","رقم الجوال","الهاتف","phone","mobile"],
+  project:["اسم المشروع","اسم_المشروع","المشروع","المنتج","project","product"],
+  source:["مصدر التبرع","مصدر_التبرع","المصدر","source"],
+  pay:["طريقة الدفع","طريقة_الدفع","payment"],
+  id:["رقم التبرع","رقم_التبرع","رقم الطلب","order id","id"]
+};
+const OK_STATUS=["مكتمل","مكتملة","مدفوع","ناجح","ناجحة","completed","paid","success"];
+const normH=x=>String(x||"").replace(/_/g," ").replace(/\s+/g," ").trim().toLowerCase();
+function dcol(head,key){ const h=head.map(normH); const ks=DK[key].map(normH);
+  for(const k of ks){ const i=h.indexOf(k); if(i>=0) return i; }
+  for(const k of ks){ if(k.length<3) continue; const i=h.findIndex(x=>x.includes(k)); if(i>=0) return i; }
+  return -1; }
+async function hashPhone(p){
+  const s=String(p||"").replace(/\D/g,"").replace(/^0+/,"").replace(/^966/,""); if(!s) return null;
+  try{ const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tarteel:"+s)); return [...new Uint8Array(b)].slice(0,8).map(x=>x.toString(16).padStart(2,"0")).join(""); }
+  catch(e){ let h=0; for(const c of s) h=(h*31+c.charCodeAt(0))|0; return "x"+(h>>>0).toString(16); }
+}
+async function analyzeDonations(file){
+  const sheets=await readBook(file); const rg=monthRange();
+  for(const sh of sheets){
+    const rows=sh.rows; let hi=-1;
+    for(let i=0;i<Math.min(rows.length,20);i++){ const r=rows[i]||[]; if(dcol(r,"amount")>=0 && (dcol(r,"date")>=0||dcol(r,"status")>=0)){ hi=i; break; } }
+    if(hi<0) continue;
+    const head=rows[hi], c={}; Object.keys(DK).forEach(k=>c[k]=dcol(head,k));
+    const body=rows.slice(hi+1).filter(r=>r&&num(r[c.amount])!==0||(r&&r[c.id]));
+    const dated=c.date>=0? body.map(r=>[r,parseDateCell(r[c.date])]) : body.map(r=>[r,null]);
+    const ds=dated.map(x=>x[1]).filter(Boolean);
+    const cover=ds.length?[new Date(Math.min(...ds)),new Date(Math.max(...ds))]:null;
+    let inM=dated;
+    if(cover&&rg){ inM=dated.filter(x=>x[1]&&x[1]>=rg[0]&&x[1]<=rg[1]);
+      if(!inM.length) throw {msg:`الملف يغطي ${dstr(cover[0])} إلى ${dstr(cover[1])}، ولا يحتوي على أيام من شهر التقرير.`}; }
+    const isOk=r=> c.status<0 || OK_STATUS.includes(String(r[c.status]||"").trim().toLowerCase());
+    const ok=inM.map(x=>x[0]).filter(isOk), notOk=inM.map(x=>x[0]).filter(r=>!isOk(r));
+    const sum=rs=>rs.reduce((a,r)=>a+num(r[c.amount]),0);
+    const group=(rs,i)=>{ const g={}; if(i<0) return []; rs.forEach(r=>{ const k=String(r[i]||"غير محدد").trim()||"غير محدد"; (g[k]=g[k]||{name:k,sum:0,n:0}); g[k].sum+=num(r[c.amount]); g[k].n++; }); return Object.values(g).sort((a,b)=>b.sum-a.sum); };
+    const ids=c.id>=0? new Set(ok.map(r=>String(r[c.id]))).size : ok.length;
+    const hashes=c.phone>=0? [...new Set((await Promise.all(ok.map(r=>hashPhone(r[c.phone])))).filter(Boolean))] : [];
+    const total=sum(ok);
+    const projects=group(ok,c.project);
+    const kw=(p,words)=>words.some(w=>p.name.includes(w));
+    const zakat=projects.filter(p=>kw(p,["زكاة","زكاه"])).reduce((a,p)=>a+p.sum,0);
+    const waqf=projects.filter(p=>kw(p,["وقف","أوقاف","اوقاف"])).reduce((a,p)=>a+p.sum,0);
+    const res={sheet:sh.name, cover, total, count:ids, lines:ok.length, donors:hashes.length, hashes, avg:ids?Math.round(total/ids):0,
+      max:ok.reduce((m,r)=>Math.max(m,num(r[c.amount])),0), projects, sources:group(ok,c.source), pays:group(ok,c.pay),
+      statuses:group(notOk,c.status), zakat, waqf, partial:false, note:""};
+    if(cover){ res.note=`الملف يغطي ${dstr(cover[0])} إلى ${dstr(cover[1])}.`;
+      if(rg && (cover[0]>new Date(rg[0].getTime()+86400000) || cover[1]<new Date(rg[1].getTime()-2*86400000))){ res.partial=true; res.note+=` شهر التقرير من ${dstr(rg[0])} إلى ${dstr(rg[1])}، فالأرقام تشمل الأيام المشتركة فقط.`; } }
+    // new donors: compare with donor fingerprints saved in earlier reports of this department
+    const start=rg?dstr(rg[0]):"";
+    const earlier=Object.values(reportsCache).filter(x=>x.dept==="res"&&x.key!==cur.key&&x.data&&x.data._donors&&x.data._donors.start<start);
+    if(earlier.length && hashes.length){ const seen=new Set(earlier.flatMap(x=>x.data._donors.h||[])); res.newDonors=hashes.filter(h=>!seen.has(h)).length; res.prevMonths=earlier.length; }
+    return res;
+  }
+  throw {msg:"لم أتعرف على أعمدة الملف. يلزم عمود للمبلغ (مثل «قيمة التبرع») وعمود للتاريخ أو الحالة."};
+}
+let donState=null;
+function viewDonations(dk){
+  const rg=monthRange();
+  return `<div class="shell" style="grid-template-columns:230px minmax(0,1fr)">${rail(dk,"files")}<section class="main">
+    <div class="sec-head"><span class="sec-no">⬆</span><h1>تحليل ملف التبرعات</h1></div>
+    <p class="sec-sub">ارفع ملف تقرير التبرعات (Excel أو CSV) المصدَّر من المتجر أو منصة التبرع. تُحسب التبرعات المكتملة في شهر التقرير فقط${rg?` (${dstr(rg[0])} إلى ${dstr(rg[1])})`:""}، ثم تُوزَّع النتائج على بنود التقرير المالي. أرقام الجوالات لا تُحفظ، تُحفظ بصمة مشفّرة فقط لمعرفة المتبرعين الجدد في الأشهر القادمة.</p>
+    <label class="drop" for="dnIn" id="dnDrop"><b>اختر ملف التبرعات أو اسحبه هنا</b><span>xlsx · xls · csv</span></label>
+    <input type="file" id="dnIn" accept=".csv,.xlsx,.xls" hidden>
+    <div id="dnOut">${donResults()}</div>
+  </section></div>`;
+}
+function donResults(){
+  const x=donState; if(!x) return "";
+  if(x.busy) return `<div class="up-card">جارٍ تحليل الملف…</div>`;
+  if(x.err) return `<div class="up-card up-warn">${esc(x.err)}</div>`;
+  const R=x.res, f=fmt;
+  const top=R.projects.slice(0,3).map(p=>`${p.name} (${f(p.sum)})`).join("، ");
+  const srcTxt=R.sources.map(s=>`${s.name}: ${f(s.sum)}`).join(" · ");
+  const bad=R.statuses.filter(s=>s.n);
+  const donorsLine = R.newDonors!=null ? `المتبرعون الجدد ${f(R.newDonors)} (من ${f(R.donors)} متبرع، مقارنة بـ ${R.prevMonths} ${R.prevMonths>1?"أشهر سابقة":"شهر سابق"})` : `المتبرعون ${f(R.donors)} (أول شهر يُحلَّل، فيُعدّون كلهم جدداً)`;
+  const general=R.total-R.zakat-R.waqf;
+  const recs=donRecs(R);
+  return `<div class="up-card"><b>${esc(x.name)}</b>
+    <div class="up-nums"><span>إجمالي المكتمل<b>${f(R.total)} ريال</b></span><span>عدد التبرعات<b>${f(R.count)}</b></span><span>المتبرعون<b>${f(R.donors)}</b></span><span>متوسط التبرع<b>${f(R.avg)} ريال</b></span></div>
+    <div class="up-note">${esc(R.note)}</div>${R.partial?`<div class="up-warn">انتبه: الملف لا يغطي شهر التقرير كاملاً.</div>`:""}
+    <div class="tbl-wrap" style="margin-top:6px"><table style="min-width:420px"><tr><th>المشروع</th><th>عدد العمليات</th><th>المبلغ (ريال)</th></tr>${R.projects.map(p=>`<tr><td>${esc(p.name)}</td><td class="num">${f(p.n)}</td><td class="num">${f(p.sum)}</td></tr>`).join("")}</table></div>
+  </div>
+  <div class="card fl-out">
+    <h3 class="h3" style="margin:0 0 6px">النتائج حسب بنود التقرير المالي</h3>
+    <label class="chk"><input type="checkbox" id="dn2" checked> <span><b>البند 2 · المؤشرات:</b> إجمالي التبرعات ${f(R.total)} ريال · ${donorsLine}. نسبة تحقيق المستهدف تُحسب تلقائياً بعد إدخال المستهدف.</span></label>
+    <label class="chk"><input type="checkbox" id="dn4" checked> <span><b>البند 4 · الإيرادات والتبرعات:</b> التبرعات العامة ${f(general)}${R.zakat?` · الزكاة ${f(R.zakat)}`:""}${R.waqf?` · الوقف ${f(R.waqf)}`:""}. الملاحظات: ${esc(srcTxt)}${top?` · أعلى المشاريع: ${esc(top)}`:""}</span></label>
+    ${bad.length?`<label class="chk"><input type="checkbox" id="dn7" checked> <span><b>البند 7 · التحديات:</b> ${bad.map(s=>`${f(s.n)} عملية «${esc(s.name)}»`).join("، ")} (عمليات غير مكتملة، لا تُحسب في الإيرادات)</span></label>`:""}
+    ${recs.length?`<label class="chk"><input type="checkbox" id="dn8" checked> <span><b>البند 8 · التوصيات:</b> ${recs.map(esc).join("؛ ")}</span></label>`:""}
+    <div class="tools"><button class="btn pri" id="dnApply">اعتماد النتائج في التقرير</button><span class="up-note">يُستبدل ما في البندين 2 و4 بأرقام الملف، ويُضاف إلى البندين 7 و8 دون حذف ما كتبته.</span></div>
+  </div>`;
+}
+function donRecs(R){
+  const out=[]; const rec=R.sources.find(s=>s.name.includes("دوري")||s.name.includes("استقطاع"));
+  const share=rec&&R.total? Math.round(rec.sum/R.total*100):0;
+  if(R.total && share<20) out.push(`تفعيل التبرع الدوري وزيادة المشتركين فيه (يمثل ${share}٪ من التبرعات هذا الشهر)`);
+  const top=R.projects[0]; if(top&&R.total&&top.sum/R.total>0.3) out.push(`استثمار إقبال المتبرعين على مشروع «${top.name}» وتنويع التسويق لبقية المشاريع`);
+  const bad=R.statuses.reduce((a,s)=>a+s.n,0); if(bad>=10) out.push(`متابعة عمليات الدفع غير المكتملة والتواصل مع أصحابها لإتمام التبرع`);
+  return out;
+}
+function applyDonations(){
+  const R=donState&&donState.res; if(!R) return; const D=DEPTS.res; const on=id=>{ const el=$("#"+id); return el&&el.checked; };
+  curData._donors={start:monthRange()?dstr(monthRange()[0]):"", h:R.hashes};
+  if(on("dn2")){ const v=curData["2"]=curData["2"]||{}; v.total=String(R.total); if(R.donors) v.donors=String(R.newDonors!=null?R.newDonors:R.donors);
+    const pct=D.sections.find(s=>s.id==="2").items.find(i=>i.k==="pct"); const p=pct.calc(curData); v.pct=p==null?"":String(p); }
+  if(on("dn4")){ const s=D.sections.find(x=>x.id==="4"); const v=curData["4"]=curData["4"]||{}; if(!v.rows) v.rows=s.fixed.map(n=>({type:n,_fixed:true}));
+    const row=n=>v.rows.find(r=>r.type===n)||(v.rows.push({type:n,_fixed:true}),v.rows[v.rows.length-1]);
+    const g=row("التبرعات العامة"); g.amount=String(R.total-R.zakat-R.waqf);
+    g.notes=R.sources.map(x=>`${x.name}: ${fmt(x.sum)}`).join(" · ")+(R.projects.length?` · أعلى المشاريع: ${R.projects.slice(0,3).map(p=>`${p.name} (${fmt(p.sum)})`).join("، ")}`:"");
+    if(R.zakat) row("الزكاة").amount=String(R.zakat); if(R.waqf) row("الوقف").amount=String(R.waqf); }
+  if(on("dn7")){ const s=D.sections.find(x=>x.id==="7"); const v=curData["7"]=curData["7"]||{}; if(!v.rows) v.rows=Array.from({length:s.rows},()=>({}));
+    R.statuses.filter(x=>x.n).forEach(x=>{ const issue=`${fmt(x.n)} عملية تبرع حالتها «${x.name}» ولم تكتمل`; if(v.rows.some(r=>r.issue===issue)) return;
+      let i=v.rows.findIndex(r=>!String(r.issue||"").trim()&&!String(r.action||"").trim()); if(i<0){ v.rows.push({}); i=v.rows.length-1; }
+      v.rows[i]={issue, action: x.name.includes("انتظار")?"متابعة المتبرعين لإتمام الدفع أو التحقق من التحويل":"مراجعة أسباب الإلغاء مع مزود الدفع"}; }); }
+  if(on("dn8")){ const v=curData["8"]=curData["8"]||{}; v.items=(v.items||[]).filter(x=>String(x).trim()); donRecs(R).forEach(t=>{ if(!v.items.includes(t)) v.items.push(t); }); }
+  scheduleSave(); toast("اعتُمدت نتائج ملف التبرعات في التقرير"); location.hash="res-4";
+}
+function bindDonations(){
+  const repaint=()=>{ $("#dnOut").innerHTML=donResults(); const b=$("#dnApply"); if(b) b.onclick=applyDonations; };
+  const go=async file=>{ donState={name:file.name,busy:true}; repaint();
+    try{ donState.res=await analyzeDonations(file); }catch(e){ donState.err=(e&&e.msg)||"تعذّر تحليل الملف."; }
+    donState.busy=false; repaint(); };
+  $("#dnIn").onchange=e=>{ const f=e.target.files[0]; e.target.value=""; if(f) go(f); };
+  const dz=$("#dnDrop"); dz.ondragover=e=>{ e.preventDefault(); dz.classList.add("over"); }; dz.ondragleave=()=>dz.classList.remove("over");
+  dz.ondrop=e=>{ e.preventDefault(); dz.classList.remove("over"); const f=e.dataTransfer.files[0]; if(f) go(f); };
+  repaint();
+}
+
 /* ================= Events ================= */
 function bind(r){
   app.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{ const p=parseKey(b.dataset.open); openReport(p.dk,p.cal,p.y,p.m); location.hash=`${p.dk}-${b.dataset.to}`; });
@@ -1344,7 +1476,7 @@ function bind(r){
       navigator.clipboard?.writeText(t).then(()=>toast("نُسخ التقرير"),()=>fallbackCopy(t)) ?? fallbackCopy(t); };
     return;
   }
-  if(r.page==="files"){ bindFiles(r); return; }
+  if(r.page==="files"){ if(r.dk==="res") bindDonations(); else bindFiles(r); return; }
   if(r.page!=="sec") return;
   const s=DEPTS[r.dk].sections.find(x=>x.id===r.sid); const v=curData[s.id];
   const changed=()=>{ scheduleSave(); paintRail(); };
