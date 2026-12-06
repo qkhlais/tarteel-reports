@@ -8,7 +8,9 @@ service cloud.firestore {
       return signedIn() && (request.auth.token.email in ['dr.fajry@gmail.com']
         || (hasProfile() && profile().role == 'admin'));
     }
-    function myDept() { return (hasProfile() && profile().role != 'pending') ? profile().dept : null; }
+    function approved() { return isAdmin() || (hasProfile() && profile().role in ['manager', 'staff']); }
+    function myDept() { return (hasProfile() && profile().role == 'manager') ? profile().dept : null; }
+    function custody(cid) { return get(/databases/$(database)/documents/custodies/$(cid)).data; }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
@@ -22,6 +24,27 @@ service cloud.firestore {
       allow create: if isAdmin() || (myDept() != null && request.resource.data.dept == myDept());
       allow update: if isAdmin() || (myDept() != null && resource.data.dept == myDept() && request.resource.data.dept == myDept());
       allow delete: if isAdmin();
+    }
+
+    // العهد: كل موظف يرى عهده ويسجل مصروفاتها، والإدارة ترى الكل
+    match /custodies/{cid} {
+      allow read: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
+      allow create: if isAdmin() || (approved() && request.resource.data.owner == request.auth.uid);
+      allow update: if isAdmin() || (approved() && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid && request.resource.data.amount == resource.data.amount);
+      allow delete: if isAdmin();
+
+      match /expenses/{eid} {
+        allow read: if isAdmin() || (approved() && custody(cid).owner == request.auth.uid);
+        allow create, delete: if isAdmin() || (approved() && custody(cid).owner == request.auth.uid && custody(cid).status == 'open');
+        allow update: if isAdmin();
+      }
+    }
+
+    match /invoices/{iid} {
+      allow read: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
+      allow create: if isAdmin() || (approved() && request.resource.data.owner == request.auth.uid);
+      allow delete: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
     }
   }
 }

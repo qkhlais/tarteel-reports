@@ -311,6 +311,36 @@ a.btn:not(.pri){color:var(--ink)}
 .dn-mode span{flex:1 1 220px;color:var(--warn);font-size:13.5px}
 .btn.rdel:hover,.btn.rdel.sure{border-color:var(--warn);color:var(--warn)}
 .btn.rdel.sure{background:var(--warn-soft)}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:var(--warn);color:#fff;font-size:11px;text-align:center;line-height:18px}
+.cust-wrap{max-width:1000px}
+.cust-alerts{display:grid;gap:6px;background:var(--warn-soft);border-radius:12px;padding:12px 14px;margin:0 0 16px}
+.cust-alerts>b{color:var(--warn)}
+.cust-alerts a{display:flex;flex-wrap:wrap;gap:4px 12px;text-decoration:none;color:var(--ink);background:var(--surface);border-radius:8px;padding:8px 10px;font-size:13.5px}
+.cust-alerts a span:last-child{color:var(--warn)}
+.cust-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.cust-card{display:grid;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;text-decoration:none;color:var(--ink)}
+.cust-card:hover{border-color:var(--accent)}
+.cust-card.warn{border-color:var(--warn)}
+.cust-card.closed{opacity:.75}
+.cc-top{display:flex;justify-content:space-between;align-items:center}
+.cc-top b{font-size:20px}
+.cc-meta{font-size:13px;color:var(--muted)}
+.pill{font-size:12px;border-radius:999px;padding:1px 10px;background:var(--sunk);color:var(--muted)}
+.cust-card.warn .pill{background:var(--warn-soft);color:var(--warn)}
+.cust-head{display:grid;gap:10px}
+.cust-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+.cust-nums span{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--muted);font-size:13px}
+.cust-nums b{display:block;font-size:24px;color:var(--ink);font-variant-numeric:tabular-nums}
+.cust-nums .low b{color:var(--warn)}
+.bar.big{height:10px}
+.cust-alert{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 12px;font-weight:600;font-size:14px}
+.ex-form{display:grid;gap:12px;margin-top:14px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.seg label{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;color:var(--ink);font-weight:500}
+.seg label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.inv-modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:60;display:grid;place-items:center;padding:16px}
+.inv-box{background:var(--surface);border-radius:14px;padding:14px;max-width:900px;width:100%;max-height:92vh;overflow:auto}
+@media (max-width:600px){ .cust-nums{grid-template-columns:1fr} }
 .pdf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .pdf-msg{font-size:13px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -501,13 +531,14 @@ async function initCaps(){
   fb={auth:firebase.auth(), db:firebase.firestore()};
   fb.auth.onAuthStateChanged(async u=>{
     if(unsubReports){ unsubReports(); unsubReports=null; }
+    if(typeof unsubCust==="function"&&unsubCust){ unsubCust(); unsubCust=null; } if(expUnsub){ expUnsub(); expUnsub=null; } custCache={}; expCache={cid:null,list:null};
     reportsCache={}; cur=null; curData={};
     if(!u){ me=null; authReady=true; render(); return; }
     let prof={};
     if(pendingProfile){ try{ await fb.db.doc("users/"+u.uid).set(pendingProfile); }catch(e){} pendingProfile=null; }
     try{ const d=await fb.db.doc("users/"+u.uid).get(); prof=d.exists?d.data():{}; }catch(e){}
     const adm=(window.ADMIN_EMAILS||[]).map(x=>String(x).toLowerCase().trim()).includes(String(u.email||"").toLowerCase()) || prof.role==="admin";
-    me={uid:u.uid, email:u.email, name:prof.name||u.email, role:adm?"admin":"manager", dept:prof.dept||null, requested:prof.requestedDept||null, noAccess:!adm&&(!prof.dept||prof.role==="pending")};
+    me={uid:u.uid, email:u.email, name:prof.name||u.email, role:adm?"admin":"manager", dept:prof.dept||null, requested:prof.requestedDept||null, noAccess:!adm&&(!prof.dept||prof.role==="pending"||prof.role==="staff"), canCustody:adm||prof.role==="manager"||prof.role==="staff"};
     authReady=true;
     if(!me.noAccess){
       let q=fb.db.collection("reports"); if(!adm) q=q.where("dept","==",me.dept);
@@ -519,6 +550,7 @@ async function initCaps(){
         if(!document.activeElement?.matches?.(".inp,textarea,select")) render();
       }, err=>{ toast(errMsg(err)); });
     }
+    subscribeCustody();
     const back=sessionStorage.getItem("tarteel_after_login"); sessionStorage.removeItem("tarteel_after_login");
     if(location.hash==="#login"||location.hash==="#register") location.hash=back||"home"; else render();
   });
@@ -575,7 +607,7 @@ let usersCache=null, usersMsg="";
 function viewUsers(){
   const list=(usersCache||[]).slice().sort((a,b)=>(b.role==="pending")-(a.role==="pending"));
   const rows=list.map(u=>`<div class="arch-row"><span><b>${esc(u.name||"")}</b>${u.role==="pending"?` <span class="pend">بانتظار الاعتماد${u.requestedDept&&DEPTS[u.requestedDept]?" · "+DEPTS[u.requestedDept].short:""}</span>`:""}<br><small dir="ltr" style="color:var(--muted)">${esc(u.email||"")}</small></span>
-    <span><select class="inp" data-urole="${u.id}">${u.role==="pending"?`<option value="pending" selected>بانتظار الاعتماد</option>`:""}<option value="manager" ${u.role==="manager"?"selected":""}>مدير قسم</option><option value="admin" ${u.role==="admin"?"selected":""}>إدارة (يرى الكل)</option></select></span>
+    <span><select class="inp" data-urole="${u.id}">${u.role==="pending"?`<option value="pending" selected>بانتظار الاعتماد</option>`:""}<option value="manager" ${u.role==="manager"?"selected":""}>مدير قسم</option><option value="staff" ${u.role==="staff"?"selected":""}>موظف (العُهد فقط)</option><option value="admin" ${u.role==="admin"?"selected":""}>إدارة (يرى الكل)</option></select></span>
     <span class="hide-s"><select class="inp" data-udept="${u.id}"><option value="">—</option>${Object.values(DEPTS).map(d=>`<option value="${d.key}" ${(u.dept||u.requestedDept)===d.key?"selected":""}>${d.name}</option>`).join("")}</select></span>
     <span style="display:flex;gap:6px;flex-wrap:wrap">${u.role==="pending"?`<button class="btn pri" data-uok="${u.id}" data-udept0="${esc(u.requestedDept||"")}">اعتماد</button>`:""}<button class="btn" data-ureset="${esc(u.email||"")}">إعادة كلمة المرور</button><button class="btn" data-udel="${u.id}">إيقاف</button></span></div>`).join("");
   return `<div class="start" style="max-width:none"><h1>المستخدمون</h1>
@@ -584,7 +616,7 @@ function viewUsers(){
       <label class="f">الاسم<input class="inp" id="uName" required></label>
       <label class="f">البريد<input class="inp" id="uEmail" type="email" dir="ltr" required></label>
       <label class="f">كلمة مرور مؤقتة<input class="inp" id="uPass" type="text" dir="ltr" minlength="6" required></label>
-      <label class="f">الصلاحية<select class="inp" id="uRole"><option value="manager">مدير قسم</option><option value="admin">إدارة (يرى الكل)</option></select></label>
+      <label class="f">الصلاحية<select class="inp" id="uRole"><option value="manager">مدير قسم</option><option value="staff">موظف (العُهد فقط)</option><option value="admin">إدارة (يرى الكل)</option></select></label>
       <label class="f">القسم<select class="inp" id="uDept">${Object.values(DEPTS).map(d=>`<option value="${d.key}">${d.name}</option>`).join("")}</select></label>
       <div style="flex:none;align-self:end"><button class="btn pri" id="uAdd" type="submit">إضافة مستخدم</button></div>
     </form><div id="uMsg" class="up-note" role="status">${esc(usersMsg)}</div>
@@ -599,16 +631,16 @@ function bindUsers(){
     try{
       const sec=firebase.apps.find(a=>a.name==="sec")||firebase.initializeApp(window.FIREBASE_CONFIG,"sec");
       const cred=await sec.auth().createUserWithEmailAndPassword(email,pass);
-      await fb.db.doc("users/"+cred.user.uid).set({name,email,role,dept:role==="admin"?null:dept,createdAt:Date.now()});
+      await fb.db.doc("users/"+cred.user.uid).set({name,email,role,dept:role==="manager"?dept:null,createdAt:Date.now()});
       await sec.auth().signOut();
       usersMsg=`أُنشئ حساب ${name}. أرسل له رابط المنصة والبريد وكلمة المرور المؤقتة.`; msg.textContent=usersMsg; usersCache=null; loadUsers();
     }catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); }
     b.disabled=false; };
-  app.querySelectorAll("[data-urole]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.urole).update({role:s.value}); toast("حُفظت الصلاحية"); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-urole]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.urole).update(s.value==="staff"?{role:"staff",dept:null}:{role:s.value}); toast("حُفظت الصلاحية"); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-udept]").forEach(s=>s.onchange=async()=>{ try{ await fb.db.doc("users/"+s.dataset.udept).update({dept:s.value||null}); toast("حُفظ القسم"); }catch(e){ toast(errMsg(e)); } });
-  app.querySelectorAll("[data-uok]").forEach(b=>b.onclick=async()=>{ const sel=app.querySelector(`[data-udept="${b.dataset.uok}"]`); const dept=(sel&&sel.value)||b.dataset.udept0;
-    if(!dept){ toast("اختر القسم أولاً"); return; }
-    try{ await fb.db.doc("users/"+b.dataset.uok).update({role:"manager",dept}); toast("اعتُمد الحساب"); usersCache=null; loadUsers(); }catch(e){ toast(errMsg(e)); } });
+  app.querySelectorAll("[data-uok]").forEach(b=>b.onclick=async()=>{ const sel=app.querySelector(`[data-udept="${b.dataset.uok}"]`); const dept=(sel&&sel.value)||b.dataset.udept0; const rs=app.querySelector(`[data-urole="${b.dataset.uok}"]`); const asStaff=rs&&rs.value==="staff";
+    if(!dept&&!asStaff){ toast("اختر القسم أولاً، أو اختر الصلاحية «موظف (العُهد فقط)»"); return; }
+    try{ await fb.db.doc("users/"+b.dataset.uok).update(asStaff?{role:"staff",dept:null}:{role:"manager",dept}); toast("اعتُمد الحساب"); usersCache=null; loadUsers(); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-ureset]").forEach(b=>b.onclick=async()=>{ try{ await fb.auth.sendPasswordResetEmail(b.dataset.ureset); toast("أُرسل رابط تعيين كلمة المرور إلى "+b.dataset.ureset); }catch(e){ toast(errMsg(e)); } });
   app.querySelectorAll("[data-udel]").forEach(b=>b.onclick=async()=>{
     if(b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="تأكيد الإيقاف"; return; }
@@ -676,6 +708,9 @@ function route(){
   if(h==="login") return {page:"login"};
   if(h==="register") return {page:"register"};
   if(h==="users") return {page:"users"};
+  if(h==="custody") return {page:"cust"};
+  if(h==="custody-new") return {page:"custnew"};
+  { const cm=h.match(/^custody-([A-Za-z0-9]+)$/); if(cm) return {page:"custone",cid:cm[1]}; }
   const m=h.match(/^(res|media)(?:-(\d|view|files))?$/);
   if(!m) return {page:"home"};
   return {page: m[2]? (m[2]==="view"?"view":m[2]==="files"?"files":"sec") : "start", dk:m[1], sid:m[2]};
@@ -694,9 +729,14 @@ function render(){
   if(CLOUD && me && (r.page==="login"||r.page==="register")){ location.replace("#home"); return; }
   if(r.dk && !canDept(r.dk)){ location.replace("#home"); return; }
   if(r.page==="users" && !isAdmin()){ location.replace("#home"); return; }
+  if(String(r.page).startsWith("cust") && (!CLOUD || !canCust())){ location.replace("#home"); return; }
   if(r.page==="login") body=viewLogin();
   else if(r.page==="register") body=viewRegister();
   else if(r.page==="users") body=viewUsers();
+  else if(r.page==="cust") body=viewCustodyList();
+  else if(r.page==="custnew") body=viewCustodyNew();
+  else if(r.page==="custone") body=viewCustody(r.cid);
+  else if(CLOUD && me && me.noAccess && me.canCustody) body=`${custAlertBanner()}<div class="start"><h1>مرحباً ${esc(me.name)}</h1><div>حسابك مخصص لنظام العُهد.</div><a class="btn pri" href="#custody">العُهد</a></div>`;
   else if(CLOUD && me && me.noAccess) body=`<div class="start"><h1>حسابك بانتظار اعتماد الإدارة</h1><div>سُجّل حسابك${me.requested&&DEPTS[me.requested]?` وطلبت ${DEPTS[me.requested].name}`:""}. بعد أن تعتمده إدارة المنصة وتربطه بقسمك، تظهر لك تقارير القسم هنا.</div></div>`;
   else if(r.page==="home") body=viewHome();
   else if(r.page==="start") body=viewStart(r.dk);
@@ -704,7 +744,7 @@ function render(){
   else if(r.page==="sec") body=viewSection(r.dk,r.sid);
   else if(r.page==="view") body=viewReport(r.dk);
   else if(r.page==="files") body= r.dk==="res"? viewDonations(r.dk) : viewFiles(r.dk);
-  { const d=r.dk&&DEPTS[r.dk]; const pt={login:"تسجيل الدخول",register:"إنشاء حساب",users:"المستخدمون",view:"عرض التقرير",files:d&&r.dk==="res"?"تحليل ملف التبرعات":"تحليل ملفات المنصات"}[r.page]||(r.page==="sec"&&d?(d.sections.find(x=>x.id===r.sid)||{}).title:"");
+  { const d=r.dk&&DEPTS[r.dk]; const pt={login:"تسجيل الدخول",register:"إنشاء حساب",users:"المستخدمون",cust:"العُهد",custnew:"عهدة جديدة",custone:"تفاصيل العهدة",view:"عرض التقرير",files:d&&r.dk==="res"?"تحليل ملف التبرعات":"تحليل ملفات المنصات"}[r.page]||(r.page==="sec"&&d?(d.sections.find(x=>x.id===r.sid)||{}).title:"");
     document.title=[pt, d&&d.name, "منصة التقارير الشهرية | ترتيل"].filter(Boolean).join(" · "); }
   app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home"&&!CLOUD)?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
   bind(r);
@@ -719,7 +759,7 @@ function header(r){
     <a class="brand" href="#home"><img class="brand-logo" src="${LOGO}" alt="ترتيل"><span class="brand-txt"><b>منصة التقارير الشهرية</b><span>${ASSOC}</span></span></a>
     <nav class="crumbs">${CLOUD&&!me?"":crumbs}${(r.page==="sec"||r.page==="view"||r.page==="files")?`<span id="saveState" class="save"></span>`:""}</nav>
     ${CLOUD&&!me&&authReady?`<div class="who"><a href="#login">تسجيل الدخول</a><a href="#register">إنشاء حساب</a></div>`:""}
-    ${CLOUD&&me?`<div class="who"><span>${esc(me.name)}${isAdmin()?" · الإدارة":me.dept&&DEPTS[me.dept]?" · "+DEPTS[me.dept].short:""}</span>${isAdmin()?`<a href="#users">المستخدمون</a>`:""}<button class="linkbtn" id="logout">خروج</button></div>`:""}
+    ${CLOUD&&me?`<div class="who"><span>${esc(me.name)}${isAdmin()?" · الإدارة":me.dept&&DEPTS[me.dept]?" · "+DEPTS[me.dept].short:""}</span>${canCust()?`<a href="#custody">العُهد <b class="badge" id="custBadge" ${custAlertCount()?"":"hidden"}>${custAlertCount()||""}</b></a>`:""}${isAdmin()?`<a href="#users">المستخدمون</a>`:""}<button class="linkbtn" id="logout">خروج</button></div>`:""}
   </div></header>`;
 }
 
@@ -742,7 +782,7 @@ function viewHome(){
   return `<section class="hero"><div><h1>التقرير الشهري للأقسام</h1>
     ${CLOUD&&!me?`<div class="tools" style="margin:0 0 10px"><a class="btn pri" href="#login">تسجيل الدخول</a><a class="btn" href="#register">إنشاء حساب</a></div>`:""}<p>اختر القسم، ثم الشهر، وعبّئ كل محور في صفحته. ستجد بجانب كل محور اقتراحات جاهزة تضغط عليها لتُضاف، وزر يحسب المؤشرات من بياناتك.</p></div>
     <div class="lic">مصرحة بالمركز الوطني لتنمية القطاع غير الربحي برقم (3362)</div></section>
-    <div class="depts">${cards}</div>
+    ${CLOUD&&me&&canCust()?custAlertBanner():""}<div class="depts">${cards}</div>
     ${CLOUD&&!me?"":`<h3 class="h3">التقارير المحفوظة</h3>
     <div class="tools" style="margin:0 0 12px">${CLOUD&&Object.keys(ls.get("tarteel_reports")||{}).length?`<button class="btn pri" id="mig">نقل التقارير المحفوظة على هذا الجهاز إلى السحابة</button>`:""}<button class="btn" id="bkOut">حفظ نسخة احتياطية</button><label class="btn" for="bkIn" style="cursor:pointer">استيراد نسخة أو تقرير</label><input type="file" id="bkIn" accept=".json,application/json" hidden></div>
     <div class="arch"><div class="arch-row head"><span>القسم</span><span>الشهر</span><span class="hide-s">الاكتمال</span><span></span></div>${rows}</div>`}`;
@@ -1469,6 +1509,207 @@ async function deleteReport(k){
   const p=parseKey(k); const last=ls.get("tarteel_cur_"+p.dk); if(last&&last.cal===p.cal&&+last.y===p.y&&+last.m===p.m){ try{ localStorage.removeItem("tarteel_cur_"+p.dk); }catch(e){} }
   if(cur&&cur.key===k){ cur=null; curData={}; }
 }
+/* ================= Custody (العُهد) ================= */
+let custCache={}, unsubCust=null, expUnsub=null, expCache={cid:null,list:null}, custMsg="";
+const CUST_DAYS=60, CUST_SPENT_ALERT=0.9;
+const canCust=()=>!!(me&&(isAdmin()||me.canCustody));
+function localDate(s){ const m=String(s||"").match(/^(\d{4})-(\d{2})-(\d{2})/); return m?new Date(+m[1],+m[2]-1,+m[3]):null; }
+function daysSince(s){ const d=localDate(s); if(!d) return 0; const t=new Date(); t.setHours(0,0,0,0); return Math.round((t-d)/86400000); }
+function custAlerts(c){
+  const out=[]; if(c.status==="closed") return out;
+  const amt=num(c.amount), spent=num(c.spent), days=daysSince(c.date);
+  if(amt && spent>amt) out.push({k:"over",t:`تجاوز الصرف مبلغ العهدة بـ ${fmt(spent-amt)} ريال`});
+  else if(amt && spent>=amt*CUST_SPENT_ALERT) out.push({k:"low",t:`صُرف ${Math.round(spent/amt*100)}٪ من العهدة، والمتبقي ${fmt(amt-spent)} ريال. اطلب تجديد العهدة أو صفّها`});
+  if(days>=CUST_DAYS) out.push({k:"old",t:`مضى ${fmt(days)} يوماً على استلام العهدة (أكثر من شهرين). يلزم تصفيتها`});
+  return out;
+}
+function custAlertCount(){ return Object.values(custCache).filter(c=>custAlerts(c).length).length; }
+function subscribeCustody(){
+  if(unsubCust){ unsubCust(); unsubCust=null; } custCache={};
+  if(!canCust()) return;
+  let q=fb.db.collection("custodies"); if(!isAdmin()) q=q.where("owner","==",me.uid);
+  unsubCust=q.onSnapshot(snap=>{ const n={}; snap.forEach(d=>{ n[d.id]={id:d.id,...d.data()}; }); custCache=n;
+    const r=route(); if((r.page&&String(r.page).startsWith("cust"))||r.page==="home"){ if(!document.activeElement?.matches?.(".inp,textarea,select")) render(); } else paintCustBadge(); },
+    err=>toast(errMsg(err)));
+}
+function paintCustBadge(){ const b=$("#custBadge"); if(b){ const n=custAlertCount(); b.textContent=n||""; b.hidden=!n; } }
+function custAlertBanner(){
+  const list=Object.values(custCache).filter(c=>custAlerts(c).length);
+  if(!list.length) return "";
+  return `<div class="cust-alerts"><b>تنبيهات العُهد</b>${list.map(c=>`<a href="#custody-${c.id}">${isAdmin()&&c.ownerName?`<span>${esc(c.ownerName)}</span>`:""}<span>عهدة ${fmt(num(c.amount))} ريال · ${esc(c.date)}</span><span>${custAlerts(c).map(a=>esc(a.t)).join(" · ")}</span></a>`).join("")}</div>`;
+}
+function custCard(c){
+  const amt=num(c.amount), spent=num(c.spent), rem=amt-spent, pct=amt?Math.min(100,Math.round(spent/amt*100)):0, al=custAlerts(c);
+  return `<a class="cust-card ${c.status==="closed"?"closed":al.length?"warn":""}" href="#custody-${c.id}">
+    <div class="cc-top"><b>${fmt(amt)} ريال</b><span class="pill">${c.status==="closed"?"مُصفّاة":al.length?"تنبيه":"مفتوحة"}</span></div>
+    <div class="cc-meta">${isAdmin()&&c.ownerName?esc(c.ownerName)+" · ":""}${esc(c.date)} · ${esc(c.method||"")}${c.note?" · "+esc(c.note):""}</div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="cc-meta"><span>المصروف ${fmt(spent)}</span> · <span>المتبقي <b>${fmt(rem)}</b> ريال</span></div>
+    ${al.map(a=>`<div class="up-warn" style="font-size:13px">${esc(a.t)}</div>`).join("")}</a>`;
+}
+function viewCustodyList(){
+  const all=Object.values(custCache).sort((a,b)=>(a.status==="closed")-(b.status==="closed")||String(b.date).localeCompare(String(a.date)));
+  const open=all.filter(c=>c.status!=="closed"), closed=all.filter(c=>c.status==="closed");
+  const tot=open.reduce((a,c)=>a+num(c.amount)-num(c.spent),0);
+  return `<div class="cust-wrap">
+    <div class="hero" style="margin-bottom:14px"><div><h1>العُهد</h1><p>سجّل العهدة التي استلمتها، ثم كل مبلغ تصرفه مع فاتورته، ويُخصم تلقائياً من رصيدها.${open.length?` الرصيد المتبقي في العهد المفتوحة: <b>${fmt(tot)} ريال</b>.`:""}</p></div>
+    <div><a class="btn pri" href="#custody-new">+ عهدة جديدة</a></div></div>
+    ${custAlertBanner()}
+    <h3 class="h3">العهد المفتوحة</h3>
+    ${open.length?`<div class="cust-grid">${open.map(custCard).join("")}</div>`:`<div class="arch-empty arch">لا توجد عهد مفتوحة. اضغط «عهدة جديدة» لتسجيل أول عهدة.</div>`}
+    ${closed.length?`<h3 class="h3">العهد المُصفّاة</h3><div class="cust-grid">${closed.map(custCard).join("")}</div>`:""}
+  </div>`;
+}
+let usersForCust=null;
+function viewCustodyNew(){
+  if(isAdmin() && usersForCust==null){ fb.db.collection("users").get().then(s=>{ usersForCust=s.docs.map(d=>({id:d.id,...d.data()})).filter(u=>u.role&&u.role!=="pending"); if(route().page==="custnew") render(); }).catch(()=>{ usersForCust=[]; }); }
+  return `<div class="start" style="max-width:620px">
+    <h1>عهدة جديدة</h1>
+    <form id="cnForm" style="display:grid;gap:12px">
+      ${isAdmin()?`<label class="f">المستلم<select class="inp" id="cnOwner"><option value="${me.uid}">${esc(me.name)} (أنا)</option>${(usersForCust||[]).filter(u=>u.id!==me.uid).map(u=>`<option value="${u.id}">${esc(u.name||u.email)}</option>`).join("")}</select></label>`:""}
+      <div class="row">
+        <label class="f">تاريخ الاستلام<input class="inp num" type="date" id="cnDate" value="${todayISO()}" required></label>
+        <label class="f">المبلغ (ريال)<input class="inp num" id="cnAmount" inputmode="decimal" placeholder="10000" required></label>
+      </div>
+      <div class="f">طريقة الاستلام<div class="seg"><label><input type="radio" name="cnMethod" value="تحويل" checked> تحويل</label><label><input type="radio" name="cnMethod" value="شيك"> شيك</label><label><input type="radio" name="cnMethod" value="نقداً"> نقداً</label></div></div>
+      <label class="f">رقم الشيك أو مرجع التحويل (اختياري)<input class="inp" id="cnRef" dir="ltr"></label>
+      <label class="f">الغرض أو ملاحظة (اختياري)<input class="inp" id="cnNote" placeholder="مثال: مصروفات الحلقات لشهر جمادى الآخرة"></label>
+      <div class="tools"><button class="btn pri" id="cnBtn" type="submit">حفظ العهدة</button><a class="btn" href="#custody">إلغاء</a></div>
+      <div id="cnMsg" class="up-note" role="status"></div>
+    </form></div>`;
+}
+function bindCustodyNew(){
+  $("#cnForm").onsubmit=async e=>{ e.preventDefault(); const msg=$("#cnMsg"), b=$("#cnBtn");
+    const amount=num($("#cnAmount").value); if(!(amount>0)){ msg.className="up-warn"; msg.textContent="اكتب مبلغ العهدة."; return; }
+    const ownerSel=$("#cnOwner"); const owner=ownerSel?ownerSel.value:me.uid;
+    const ownerName=ownerSel?ownerSel.options[ownerSel.selectedIndex].text.replace(/ \(أنا\)$/,""):me.name;
+    b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
+    try{ const ref=await fb.db.collection("custodies").add({owner,ownerName,date:$("#cnDate").value,amount,method:(app.querySelector('input[name="cnMethod"]:checked')||{}).value||"تحويل",ref:$("#cnRef").value.trim(),note:$("#cnNote").value.trim(),spent:0,status:"open",createdAt:Date.now(),createdBy:me.uid});
+      toast("حُفظت العهدة"); location.hash="custody-"+ref.id; }
+    catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); b.disabled=false; } };
+}
+function subscribeExpenses(cid){
+  if(expCache.cid===cid && expUnsub) return;
+  if(expUnsub){ expUnsub(); expUnsub=null; } expCache={cid,list:null};
+  expUnsub=fb.db.collection("custodies").doc(cid).collection("expenses").onSnapshot(snap=>{
+    expCache.list=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.createdAt-b.createdAt);
+    const c=custCache[cid]; const sum=expCache.list.reduce((a,x)=>a+num(x.amount),0);
+    if(c && c.status!=="closed" && Math.abs(num(c.spent)-sum)>0.001){ fb.db.doc("custodies/"+cid).update({spent:sum}).catch(()=>{}); }
+    if(route().cid===cid && !document.activeElement?.matches?.(".inp,textarea,select")) render(); },
+    err=>{ expCache.list=[]; toast(errMsg(err)); });
+}
+function viewCustody(cid){
+  const c=custCache[cid];
+  if(!c) return `<div class="start"><h1>العهدة غير موجودة</h1><div>ربما حُذفت أو ليست لك صلاحية عليها.</div><a class="btn" href="#custody">رجوع إلى العُهد</a></div>`;
+  subscribeExpenses(cid);
+  const list=expCache.list, amt=num(c.amount), spent=list?list.reduce((a,x)=>a+num(x.amount),0):num(c.spent), rem=amt-spent;
+  const cc={...c,spent}, al=custAlerts(cc), pct=amt?Math.min(100,Math.round(spent/amt*100)):0, open=c.status!=="closed";
+  const days=daysSince(c.date);
+  return `<div class="cust-wrap">
+    <div class="tools" style="margin:0 0 10px"><a class="btn" href="#custody">→ كل العُهد</a></div>
+    <div class="cust-head card">
+      <div><div class="up-note">${isAdmin()&&c.ownerName?esc(c.ownerName)+" · ":""}استُلمت ${esc(c.date)} (${esc(c.method||"")}${c.ref?" · "+esc(c.ref):""}) · منذ ${fmt(days)} يوماً${c.note?" · "+esc(c.note):""}</div>
+        <div class="cust-nums"><span>مبلغ العهدة<b>${fmt(amt)}</b></span><span>المصروف<b>${fmt(spent)}</b></span><span class="${rem<amt*(1-CUST_SPENT_ALERT)?"low":""}">المتبقي<b>${fmt(rem)}</b></span></div>
+        <div class="bar big"><i style="width:${pct}%;${pct>=90?"background:var(--warn)":""}"></i></div>
+        <div class="up-note">صُرف ${pct}٪ ${open?"":"· العهدة مُصفّاة"+(c.closedAt?" في "+esc(new Date(c.closedAt).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn")):"")}</div>
+      </div>
+      ${al.map(a=>`<div class="cust-alert">${esc(a.t)}</div>`).join("")}
+    </div>
+    ${open?`<form id="exForm" class="card ex-form">
+      <h3 class="h3" style="margin:0">تسجيل مصروف</h3>
+      <div class="row">
+        <label class="f">التاريخ<input class="inp num" type="date" id="exDate" value="${todayISO()}" required></label>
+        <label class="f">المبلغ (ريال)<input class="inp num" id="exAmount" inputmode="decimal" required></label>
+      </div>
+      <label class="f">البيان<input class="inp" id="exDesc" placeholder="مثال: شراء أدوات كهربائية لمجمع ترتيل" required></label>
+      <label class="f">الفاتورة (صورة أو PDF)<input class="inp" type="file" id="exFile" accept="image/*,application/pdf"></label>
+      <div class="tools"><button class="btn pri" id="exBtn" type="submit">إضافة المصروف</button><span id="exMsg" class="up-note" role="status"></span></div>
+    </form>`:""}
+    <div class="card" style="margin-top:14px">
+      <h3 class="h3" style="margin:0 0 10px">المصروفات${list?` (${fmt(list.length)})`:""}</h3>
+      ${list==null?`<div class="up-note">جارٍ التحميل…</div>`: !list.length?`<div class="up-note">لم تُسجَّل مصروفات بعد.</div>`:`<div class="tbl-wrap"><table style="min-width:560px"><tr><th>م</th><th>التاريخ</th><th>البيان</th><th>المبلغ</th><th>الفاتورة</th><th></th></tr>
+        ${list.map((x,i)=>`<tr><td class="m num">${i+1}</td><td class="num" style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.desc)}</td><td class="num" style="white-space:nowrap">${fmt(num(x.amount))}</td>
+          <td>${x.invoiceId?`<button class="btn" data-inv="${x.invoiceId}">عرض</button>`:`<span class="up-warn" style="font-size:12.5px">بدون فاتورة</span>`}</td>
+          <td>${open?`<button class="del" data-exdel="${x.id}" aria-label="حذف المصروف">×</button>`:""}</td></tr>`).join("")}
+        <tr class="total"><td></td><td></td><td>الإجمالي</td><td class="num">${fmt(spent)}</td><td></td><td></td></tr></table></div>`}
+    </div>
+    <div class="tools" style="margin-top:14px">
+      <button class="btn" id="cuPrint">طباعة كشف العهدة</button>
+      ${open?`<button class="btn" id="cuClose">تصفية العهدة وإغلاقها</button>`:(isAdmin()?`<button class="btn" id="cuReopen">إعادة فتح العهدة</button>`:"")}
+      ${isAdmin()?`<button class="btn rdel" id="cuDel">حذف العهدة</button>`:""}
+    </div>
+    <div id="invModal" class="inv-modal" hidden><div class="inv-box"><div class="tools" style="margin:0 0 8px;justify-content:space-between"><b>الفاتورة</b><button class="btn" id="invClose">إغلاق</button></div><div id="invBody"></div></div></div>
+  </div>`;
+}
+async function fileToInvoice(file){
+  if(file.type==="application/pdf"){ if(file.size>600*1024) throw {msg:"ملف PDF أكبر من 600 كيلوبايت. صوّر الفاتورة صورةً بدلاً منه."};
+    return await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); }); }
+  if(!/^image\//.test(file.type)) throw {msg:"الفاتورة يجب أن تكون صورة أو PDF."};
+  const url=URL.createObjectURL(file);
+  const img=await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej({msg:"تعذّرت قراءة الصورة. جرّب صورة JPG أو PNG."}); i.src=url; });
+  let max=1600, q=0.8, out="";
+  for(let k=0;k<8;k++){ const s=Math.min(1,max/Math.max(img.width,img.height)); const cv=document.createElement("canvas"); cv.width=Math.round(img.width*s); cv.height=Math.round(img.height*s);
+    const cx=cv.getContext("2d"); cx.fillStyle="#fff"; cx.fillRect(0,0,cv.width,cv.height); cx.drawImage(img,0,0,cv.width,cv.height); out=cv.toDataURL("image/jpeg",q);
+    if(out.length<=280000) break; if(q>0.55) q-=0.1; else max=Math.round(max*0.8); }
+  URL.revokeObjectURL(url); return out;
+}
+function bindCustody(cid){
+  const c=custCache[cid]; if(!c) return;
+  const f=$("#exForm");
+  if(f) f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#exMsg"), b=$("#exBtn");
+    const amount=num($("#exAmount").value), desc=$("#exDesc").value.trim(); if(!(amount>0)||!desc){ msg.className="up-warn"; msg.textContent="اكتب المبلغ والبيان."; return; }
+    b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
+    try{
+      let invoiceId=null, invoiceName=""; const file=$("#exFile").files[0];
+      if(file){ msg.textContent="جارٍ تجهيز الفاتورة…"; const data=await fileToInvoice(file); const ref=await fb.db.collection("invoices").add({owner:c.owner,cid,name:file.name,type:data.slice(5,data.indexOf(";")),data,createdAt:Date.now()}); invoiceId=ref.id; invoiceName=file.name; }
+      const batch=fb.db.batch(); const er=fb.db.collection("custodies").doc(cid).collection("expenses").doc();
+      batch.set(er,{owner:c.owner,date:$("#exDate").value,amount,desc,invoiceId,invoiceName,createdAt:Date.now(),createdBy:me.uid});
+      batch.update(fb.db.doc("custodies/"+cid),{spent:firebase.firestore.FieldValue.increment(amount)});
+      await batch.commit(); toast("أُضيف المصروف وخُصم من العهدة");
+      const after=num(c.spent)+amount; if(num(c.amount)&&after>=num(c.amount)*CUST_SPENT_ALERT) setTimeout(()=>toast(`تنبيه: صُرف ${Math.round(after/num(c.amount)*100)}٪ من العهدة`),2400);
+    }catch(err){ msg.className="up-warn"; msg.textContent=(err&&err.msg)||errMsg(err); b.disabled=false; } };
+  app.querySelectorAll("[data-exdel]").forEach(b=>b.onclick=async()=>{
+    if(b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="تأكيد"; b.style.color="var(--warn)"; return; }
+    const x=(expCache.list||[]).find(e=>e.id===b.dataset.exdel); if(!x) return;
+    try{ const batch=fb.db.batch(); batch.delete(fb.db.collection("custodies").doc(cid).collection("expenses").doc(x.id));
+      batch.update(fb.db.doc("custodies/"+cid),{spent:firebase.firestore.FieldValue.increment(-num(x.amount))});
+      await batch.commit(); if(x.invoiceId) fb.db.doc("invoices/"+x.invoiceId).delete().catch(()=>{}); toast("حُذف المصروف وأُعيد مبلغه للعهدة"); }catch(err){ toast(errMsg(err)); } });
+  const modal=$("#invModal");
+  app.querySelectorAll("[data-inv]").forEach(b=>b.onclick=async()=>{ $("#invBody").innerHTML=`<div class="up-note">جارٍ التحميل…</div>`; modal.hidden=false;
+    try{ const d=await fb.db.doc("invoices/"+b.dataset.inv).get(); const v=d.exists?d.data():null; if(!v) throw {msg:"الفاتورة غير موجودة."};
+      if(String(v.type).includes("pdf")){ const bin=atob(v.data.split(",")[1]); const arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+        const u=URL.createObjectURL(new Blob([arr],{type:"application/pdf"})); $("#invBody").innerHTML=`<iframe src="${u}" style="width:100%;height:70vh;border:0"></iframe><a class="btn" href="${u}" target="_blank" rel="noopener">فتح في نافذة جديدة</a>`; }
+      else $("#invBody").innerHTML=`<img src="${v.data}" alt="الفاتورة" style="max-width:100%;max-height:75vh;display:block;margin:auto">`;
+    }catch(err){ $("#invBody").innerHTML=`<div class="up-warn">${esc((err&&err.msg)||errMsg(err))}</div>`; } });
+  const cl=$("#invClose"); if(cl) cl.onclick=()=>{ modal.hidden=true; }; if(modal) modal.onclick=e=>{ if(e.target===modal) modal.hidden=true; };
+  const cb=$("#cuClose"); if(cb) cb.onclick=async()=>{ if(cb.dataset.sure!=="1"){ cb.dataset.sure="1"; cb.textContent="تأكيد التصفية والإغلاق"; cb.classList.add("pri"); return; }
+    try{ await fb.db.doc("custodies/"+cid).update({status:"closed",closedAt:Date.now(),spent:(expCache.list||[]).reduce((a,x)=>a+num(x.amount),0)}); toast("صُفّيت العهدة وأُغلقت"); }catch(err){ toast(errMsg(err)); } };
+  const ro=$("#cuReopen"); if(ro) ro.onclick=async()=>{ try{ await fb.db.doc("custodies/"+cid).update({status:"open",closedAt:null}); toast("أُعيد فتح العهدة"); }catch(err){ toast(errMsg(err)); } };
+  const dl=$("#cuDel"); if(dl) dl.onclick=async()=>{ if(dl.dataset.sure!=="1"){ dl.dataset.sure="1"; dl.textContent="تأكيد حذف العهدة ومصروفاتها"; dl.classList.add("sure"); return; }
+    try{ const ex=expCache.list||[]; const batch=fb.db.batch(); ex.forEach(x=>{ batch.delete(fb.db.collection("custodies").doc(cid).collection("expenses").doc(x.id)); if(x.invoiceId) batch.delete(fb.db.doc("invoices/"+x.invoiceId)); });
+      batch.delete(fb.db.doc("custodies/"+cid)); await batch.commit(); toast("حُذفت العهدة"); location.hash="custody"; }catch(err){ toast(errMsg(err)); } };
+  const pr=$("#cuPrint"); if(pr) pr.onclick=()=>printCustody(cid);
+}
+function printCustody(cid){
+  const c=custCache[cid], list=expCache.list||[], amt=num(c.amount), spent=list.reduce((a,x)=>a+num(x.amount),0);
+  const host=document.createElement("div"); host.className="pp-host"; host.setAttribute("dir","rtl");
+  host.innerHTML=`<div class="pp" style="height:auto;min-height:1123px"><div class="pp-in" style="position:relative;padding-bottom:16px;min-height:1123px">
+    <div class="pp-head" style="grid-template-columns:150px 1fr 150px"><div class="pp-logo"><img src="${LOGO}" alt="ترتيل"></div><div class="pp-title"><h1>كشف تصفية عهدة</h1><div>${esc(ASSOC)}</div></div><div></div></div>
+    <div class="pp-sec"><div class="pp-sh"><b>1</b>بيانات العهدة</div><div class="pp-sb"><div class="pp-kv">
+      <span>المستلم: <b>${esc(c.ownerName||"")}</b></span><span>تاريخ الاستلام: <b>${esc(c.date)}</b></span><span>طريقة الاستلام: <b>${esc(c.method||"")}${c.ref?" · "+esc(c.ref):""}</b></span><span>مبلغ العهدة: <b>${fmt(amt)} ريال</b></span>${c.note?`<span>الغرض: <b>${esc(c.note)}</b></span>`:""}</div></div></div>
+    <div class="pp-sec"><div class="pp-sh"><b>2</b>المصروفات</div><div class="pp-sb"><table><tr><th style="width:26px">م</th><th>التاريخ</th><th>البيان</th><th>المبلغ (ريال)</th><th>الفاتورة</th></tr>
+      ${list.map((x,i)=>`<tr><td class="m">${i+1}</td><td>${esc(x.date)}</td><td>${esc(x.desc)}</td><td>${fmt(num(x.amount))}</td><td>${x.invoiceId?"مرفقة":"—"}</td></tr>`).join("")}
+      <tr class="t"><td></td><td></td><td>إجمالي المصروفات</td><td>${fmt(spent)}</td><td></td></tr></table></div></div>
+    <div class="pp-sec"><div class="pp-sh"><b>3</b>الخلاصة</div><div class="pp-sb"><div class="pp-kpis">
+      <div class="pp-kpi"><div>مبلغ العهدة</div><b>${fmt(amt)}</b></div><div class="pp-kpi"><div>إجمالي المصروفات</div><b>${fmt(spent)}</b></div><div class="pp-kpi"><div>${amt-spent>=0?"المتبقي (يُعاد)":"الزيادة (تُصرف للمستلم)"}</div><b>${fmt(Math.abs(amt-spent))}</b></div></div></div></div>
+    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr"><div><b>مستلم العهدة</b>الاسم: ${esc(c.ownerName||"")}<br>التوقيع: ................</div><div><b>المحاسب</b>الاسم: ................<br>التوقيع: ................</div><div><b>المدير التنفيذي</b>الاسم: ................<br>التوقيع: ................</div></div>
+    <div class="pp-foot"><span>${esc(ASSOC)}</span><span>${todayISO()}</span></div>
+  </div></div>`;
+  document.body.appendChild(host);
+  const done=()=>{ host.remove(); window.removeEventListener("afterprint",done); }; window.addEventListener("afterprint",done);
+  setTimeout(()=>window.print(),150);
+}
+
 /* ================= Events ================= */
 function bind(r){
   app.querySelectorAll("[data-rdel]").forEach(b=>b.onclick=async()=>{
@@ -1479,6 +1720,9 @@ function bind(r){
   if(r.page==="login"){ bindLogin(); return; }
   if(r.page==="register"){ bindRegister(); return; }
   if(r.page==="users"){ bindUsers(); return; }
+  if(r.page==="custnew"){ bindCustodyNew(); return; }
+  if(r.page==="custone"){ bindCustody(r.cid); return; }
+  if(r.page==="cust") return;
   if(r.page==="home" && $("#mig")){ $("#mig").onclick=async()=>{ const b=$("#mig"); b.disabled=true; b.textContent="جارٍ النقل…"; const n=await migrateLocal(); toast(n?`نُقل ${n} تقرير إلى السحابة`:"لا توجد تقارير أحدث لنقلها"); b.disabled=false; b.textContent="نقل التقارير المحفوظة على هذا الجهاز إلى السحابة"; }; }
   if(r.page==="home" && $("#bkOut")){
     $("#bkOut").onclick=()=>{ const blob=new Blob([JSON.stringify(reportsCache,null,1)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="تقارير-ترتيل-"+todayISO()+".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); };
