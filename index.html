@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="منصة التقارير الشهرية لأقسام جمعية تحفيظ القرآن الكريم بمحافظة خليص (ترتيل)">
 <style>html,body{margin:0;height:auto}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
-<title>منصة تقارير ترتيل</title>
+<title>منصة التقارير الشهرية | ترتيل</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#6b4a33">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Reem+Kufi:wght@500;600;700&display=swap">
 <style>
@@ -461,9 +465,11 @@ let cur = null;                   // {dk, cal, y, m, key}
 let curData = {};
 let saveTimer=null, saving=false, pendingSave=false, saveState="idle";
 
+// a section counts once it has content (empty sections are left out of the printed report);
+// the approval section is signed on paper, so it is not counted
 function completion(dk, d){
-  const secs = DEPTS[dk].sections; let done=0;
-  secs.forEach(s=>{ if(secStatus(s,d)==="done") done++; });
+  const secs = DEPTS[dk].sections.filter(s=>s.type!=="approve"); let done=0;
+  secs.forEach(s=>{ if(secStatus(s,d)) done++; });
   return Math.round(done/secs.length*100);
 }
 function secStatus(s,d){
@@ -695,6 +701,8 @@ function render(){
   else if(r.page==="sec") body=viewSection(r.dk,r.sid);
   else if(r.page==="view") body=viewReport(r.dk);
   else if(r.page==="files") body= r.dk==="res"? viewDonations(r.dk) : viewFiles(r.dk);
+  { const d=r.dk&&DEPTS[r.dk]; const pt={login:"تسجيل الدخول",register:"إنشاء حساب",users:"المستخدمون",view:"عرض التقرير",files:d&&r.dk==="res"?"تحليل ملف التبرعات":"تحليل ملفات المنصات"}[r.page]||(r.page==="sec"&&d?(d.sections.find(x=>x.id===r.sid)||{}).title:"");
+    document.title=[pt, d&&d.name, "منصة التقارير الشهرية | ترتيل"].filter(Boolean).join(" · "); }
   app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home"&&!CLOUD)?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
   bind(r);
   paintSave();
@@ -725,7 +733,7 @@ function viewHome(){
   const rows=list.length? list.map(x=>{
     const d=DEPTS[x.dept]; if(!d) return "";
     return `<div class="arch-row"><span><b>${d.name}</b></span><span class="num">${monthName(x.cal,x.m)} ${x.y}${x.cal==="h"?"هـ":"م"}</span>
-      <span class="hide-s"><span class="bar"><i style="width:${x.pct||0}%"></i></span><small class="num" style="color:var(--muted)">مكتمل ${x.pct||0}٪</small></span>
+      <span class="hide-s"><span class="bar"><i style="width:${completion(x.dept,x.data||{})}%"></i></span><small class="num" style="color:var(--muted)">مكتمل ${completion(x.dept,x.data||{})}٪</small></span>
       <span style="display:flex;gap:6px"><button class="btn" data-open="${x.key}" data-to="1">تعديل</button><button class="btn" data-open="${x.key}" data-to="view">عرض</button></span></div>`;
   }).join("") : `<div class="arch-empty">لا توجد تقارير محفوظة بعد. اختر القسم أعلاه وابدأ أول تقرير؛ يُحفظ تلقائياً أثناء الكتابة.</div>`;
   return `<section class="hero"><div><h1>التقرير الشهري للأقسام</h1>
@@ -754,7 +762,7 @@ function viewStart(dk){
     </div>
     <div id="st-note" style="font-size:13px;color:var(--muted)"></div>
     <div class="row" style="flex:none"><button class="btn pri" id="st-go" style="flex:none">فتح التقرير</button></div>
-    ${mine.length?`<div><div style="font-size:13px;color:var(--muted);margin-bottom:6px">تقارير القسم السابقة</div><div class="chips">${mine.map(x=>`<button class="chip" data-open="${x.key}" data-to="1">${monthName(x.cal,x.m)} ${x.y} · ${x.pct||0}٪</button>`).join("")}</div></div>`:""}
+    ${mine.length?`<div><div style="font-size:13px;color:var(--muted);margin-bottom:6px">تقارير القسم السابقة</div><div class="chips">${mine.map(x=>`<button class="chip" data-open="${x.key}" data-to="1">${monthName(x.cal,x.m)} ${x.y} · ${completion(x.dept,x.data||{})}٪</button>`).join("")}</div></div>`:""}
   </div>`;
 }
 
@@ -1465,7 +1473,7 @@ function bind(r){
   }
   if(r.page==="start"){
     const calSel=$("#st-cal");
-    const note=()=>{ const k=repKey(r.dk,$("#st-cal").value,+$("#st-y").value,+$("#st-m").value); const ex=reportsCache[k]; $("#st-note").textContent= ex? `يوجد تقرير محفوظ لهذا الشهر (مكتمل ${ex.pct||0}٪) وسيُفتح للمتابعة.` : "سيُنشأ تقرير جديد لهذا الشهر."; };
+    const note=()=>{ const k=repKey(r.dk,$("#st-cal").value,+$("#st-y").value,+$("#st-m").value); const ex=reportsCache[k]; $("#st-note").textContent= ex? `يوجد تقرير محفوظ لهذا الشهر (مكتمل ${completion(ex.dept,ex.data||{})}٪) وسيُفتح للمتابعة.` : "سيُنشأ تقرير جديد لهذا الشهر."; };
     calSel.onchange=()=>{ const c=calSel.value, hn=hijriNow(), gy=new Date().getFullYear();
       $("#st-m").innerHTML=(c==="g"?GREG:HIJRI).map((n,i)=>`<option value="${i+1}">${n}</option>`).join("");
       const ys=c==="h"?[hn.y-1,hn.y,hn.y+1]:[gy-1,gy,gy+1]; $("#st-y").innerHTML=ys.map((v,i)=>`<option ${i===1?"selected":""}>${v}</option>`).join(""); note(); };
