@@ -309,6 +309,8 @@ a.btn:not(.pri){color:var(--ink)}
 .pend{display:inline-block;background:var(--warn-soft);color:var(--warn);border-radius:999px;padding:0 8px;font-size:11.5px;font-weight:600}
 .dn-mode{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--warn-soft);border-radius:10px;padding:10px 12px}
 .dn-mode span{flex:1 1 220px;color:var(--warn);font-size:13.5px}
+.btn.rdel:hover,.btn.rdel.sure{border-color:var(--warn);color:var(--warn)}
+.btn.rdel.sure{background:var(--warn-soft)}
 .pdf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .pdf-msg{font-size:13px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -468,6 +470,7 @@ let saveTimer=null, saving=false, pendingSave=false, saveState="idle";
 // a section counts once it has content (empty sections are left out of the printed report);
 // the approval section is signed on paper, so it is not counted
 function completion(dk, d){
+  if(d && d._final) return 100;
   const secs = DEPTS[dk].sections.filter(s=>s.type!=="approve"); let done=0;
   secs.forEach(s=>{ if(secStatus(s,d)) done++; });
   return Math.round(done/secs.length*100);
@@ -734,7 +737,7 @@ function viewHome(){
     const d=DEPTS[x.dept]; if(!d) return "";
     return `<div class="arch-row"><span><b>${d.name}</b></span><span class="num">${monthName(x.cal,x.m)} ${x.y}${x.cal==="h"?"هـ":"م"}</span>
       <span class="hide-s"><span class="bar"><i style="width:${completion(x.dept,x.data||{})}%"></i></span><small class="num" style="color:var(--muted)">مكتمل ${completion(x.dept,x.data||{})}٪</small></span>
-      <span style="display:flex;gap:6px"><button class="btn" data-open="${x.key}" data-to="1">تعديل</button><button class="btn" data-open="${x.key}" data-to="view">عرض</button></span></div>`;
+      <span style="display:flex;gap:6px"><button class="btn" data-open="${x.key}" data-to="1">تعديل</button><button class="btn" data-open="${x.key}" data-to="view">عرض</button>${canDel()?`<button class="btn rdel" data-rdel="${x.key}">حذف</button>`:""}</span></div>`;
   }).join("") : `<div class="arch-empty">لا توجد تقارير محفوظة بعد. اختر القسم أعلاه وابدأ أول تقرير؛ يُحفظ تلقائياً أثناء الكتابة.</div>`;
   return `<section class="hero"><div><h1>التقرير الشهري للأقسام</h1>
     ${CLOUD&&!me?`<div class="tools" style="margin:0 0 10px"><a class="btn pri" href="#login">تسجيل الدخول</a><a class="btn" href="#register">إنشاء حساب</a></div>`:""}<p>اختر القسم، ثم الشهر، وعبّئ كل محور في صفحته. ستجد بجانب كل محور اقتراحات جاهزة تضغط عليها لتُضاف، وزر يحسب المؤشرات من بياناتك.</p></div>
@@ -1455,8 +1458,22 @@ function bindDonations(){
   repaint();
 }
 
+
+const canDel=()=> (typeof CLOUD==="undefined"||!CLOUD) || isAdmin();
+async function deleteReport(k){
+  const cloud=typeof CLOUD!=="undefined"&&CLOUD;
+  if(cloud) await fb.db.doc("reports/"+k).delete();
+  else if(db) await db.doc("reports/"+k).delete();
+  delete reportsCache[k];
+  if(!cloud&&!db){ const all=ls.get("tarteel_reports")||{}; delete all[k]; ls.set("tarteel_reports",all); }
+  const p=parseKey(k); const last=ls.get("tarteel_cur_"+p.dk); if(last&&last.cal===p.cal&&+last.y===p.y&&+last.m===p.m){ try{ localStorage.removeItem("tarteel_cur_"+p.dk); }catch(e){} }
+  if(cur&&cur.key===k){ cur=null; curData={}; }
+}
 /* ================= Events ================= */
 function bind(r){
+  app.querySelectorAll("[data-rdel]").forEach(b=>b.onclick=async()=>{
+    if(b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="تأكيد الحذف"; b.classList.add("sure"); setTimeout(()=>{ if(b.isConnected){ b.dataset.sure=""; b.textContent="حذف"; b.classList.remove("sure"); } },4000); return; }
+    b.disabled=true; try{ await deleteReport(b.dataset.rdel); toast("حُذف التقرير"); render(); }catch(e){ b.disabled=false; toast("تعذّر الحذف، أعد المحاولة"); } });
   app.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{ const p=parseKey(b.dataset.open); openReport(p.dk,p.cal,p.y,p.m); location.hash=`${p.dk}-${b.dataset.to}`; });
   const lo=$("#logout"); if(lo) lo.onclick=()=>fb.auth.signOut();
   if(r.page==="login"){ bindLogin(); return; }
@@ -1482,6 +1499,7 @@ function bind(r){
     return;
   }
   if(r.page==="view"){
+    if(cur && !curData._final){ curData._final=Date.now(); scheduleSave(); }
     $("#pdfRep").onclick=()=>makePDF(r.dk,$("#pdfRep"));
     $("#printRep").onclick=async()=>{ try{ await document.fonts.ready; }catch(e){} const b=buildPage(r.dk,true);
       const done=()=>{ b.host.remove(); window.removeEventListener("afterprint",done); }; window.addEventListener("afterprint",done); setTimeout(()=>window.print(),150); };
