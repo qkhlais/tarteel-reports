@@ -351,6 +351,8 @@ a.btn:not(.pri){color:var(--ink)}
 @media (max-width:600px){ .cust-nums{grid-template-columns:1fr} }
 .th-sort{border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;padding:0}
 .acct{display:grid;gap:10px}
+tr.dup td{background:var(--warn-soft)}
+.dup-tag{display:inline-block;margin-top:3px;font-size:11.5px;color:var(--warn);font-weight:600}
 .acct-modes{display:grid;gap:8px;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .acct-mode{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 .acct-mode small{color:var(--muted)}
@@ -1587,7 +1589,7 @@ function acctDisplay(cid,rows,inv){
     if(modes[cat]==="group"){ if(seen[cat]) return; seen[cat]=1; const g=rows.filter(y=>(y.cat||"غير مصنف")===cat);
       const ns=g.filter(y=>y.invoiceId).map(y=>y.n), miss=g.length-ns.length;
       out.push({group:true,cat,date:g.length>1?`${g[0].date} إلى ${g[g.length-1].date}`:g[0].date,desc:`${cat}: ${g.length===1?"مصروف واحد":g.length===2?"مصروفان":g.length<11?fmt(g.length)+" مصروفات":fmt(g.length)+" مصروفاً"}`,amount:g.reduce((a,y)=>a+num(y.amount),0),ref:(ns.length?refList(ns):"")+(miss?(ns.length?` (و${miss} بدون فاتورة)`:"لا توجد"):"")}); }
-    else out.push({cat,date:x.date,desc:x.desc,amount:num(x.amount),ref:x.invoiceId?(inv&&inv[x.invoiceId]&&String(inv[x.invoiceId].type).includes("pdf")?`ف${x.n} (PDF)`:`ف${x.n}`):"لا توجد",file:x.file,invoiceType:x.invoiceType}); });
+    else out.push({cat,date:x.date,desc:x.desc+(x.invNo?` (فاتورة رقم ${x.invNo})`:""),amount:num(x.amount),ref:x.invoiceId?(inv&&inv[x.invoiceId]&&String(inv[x.invoiceId].type).includes("pdf")?`ف${x.n} (PDF)`:`ف${x.n}`):"لا توجد",file:x.file,invoiceType:x.invoiceType}); });
   return out;
 }
 let custSort=(ls.get("tarteel_cust_sort")||"desc"), expSort=(ls.get("tarteel_exp_sort")||"asc");
@@ -1713,6 +1715,7 @@ function viewExpenseEdit(cid,eid){
         <label class="f">المبلغ (ريال)<input class="inp num" id="eeAmount" inputmode="decimal" value="${esc(x.amount)}" required></label>
       </div>
       <label class="f">البيان<input class="inp" id="eeDesc" value="${esc(x.desc)}" required></label>
+      <label class="f">رقم الفاتورة (اختياري)<input class="inp" id="eeNo" dir="ltr" value="${esc(x.invNo||"")}"></label>
       <label class="f">التصنيف<select class="inp" id="eeCat">${cats.map(k=>`<option ${k===x.cat?"selected":""}>${esc(k)}</option>`).join("")}</select></label>
       <div class="f">الفاتورة
         ${x.invoiceId?`<div class="tools" style="margin:4px 0 0"><span class="up-note">مرفقة: ${esc(x.invoiceName||"فاتورة")}</span><label class="chk" style="padding:6px 10px"><input type="checkbox" id="eeDropInv"> حذف الفاتورة</label></div>`:`<div class="up-note">لا توجد فاتورة.</div>`}
@@ -1727,9 +1730,11 @@ function bindExpenseEdit(cid,eid){
     const c=custCache[cid], x=(expCache.list||[]).find(y=>y.id===eid); if(!x) return;
     const amount=num($("#eeAmount").value), desc=$("#eeDesc").value.trim(), date=$("#eeDate").value, cat=$("#eeCat").value, file=$("#eeFile").files[0], drop=$("#eeDropInv")&&$("#eeDropInv").checked;
     if(!(amount>0)||!desc){ msg.className="up-warn"; msg.textContent="اكتب المبلغ والبيان."; return; }
+    const invNo=$("#eeNo").value.trim();
+    if(dupWarn(f,msg,findDups(expCache.list,{date,amount,invNo},eid),{invNo})) return; f.dataset.force="";
     b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
     try{
-      const upd={date,amount,desc,cat}; let oldInv=null;
+      const upd={date,amount,desc,cat,invNo}; let oldInv=null;
       if(file){ msg.textContent="جارٍ تجهيز الفاتورة…"; const data=await fileToInvoice(file);
         const ref=await fb.db.collection("invoices").add({owner:c.owner,cid,name:file.name,type:data.slice(5,data.indexOf(";")),data,createdAt:Date.now()});
         oldInv=x.invoiceId; upd.invoiceId=ref.id; upd.invoiceName=file.name; }
@@ -1766,6 +1771,21 @@ function printCustSummary(cid){
   const done=()=>{ host.remove(); window.removeEventListener("afterprint",done); }; window.addEventListener("afterprint",done);
   setTimeout(()=>window.print(),150);
 }
+
+/* duplicate expenses: same date + same amount, or the same invoice number */
+const normNo=v=>String(v||"").replace(/[\s#\-]/g,"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).toLowerCase();
+function findDups(list,e,exceptId){
+  return (list||[]).filter(x=>x.id!==exceptId && ((x.date===e.date && Math.abs(num(x.amount)-num(e.amount))<0.005) || (normNo(e.invNo) && normNo(x.invNo)===normNo(e.invNo))));
+}
+function dupWarn(form,msg,dups,e){
+  if(!dups.length || form.dataset.force==="1") return false;
+  msg.className="up-warn";
+  msg.innerHTML=`تنبيه: قد يكون هذا المصروف مكرراً. ${dups.map(x=>`«${esc(x.desc)}» بتاريخ ${esc(x.date)} بمبلغ ${fmt(num(x.amount))} ريال${normNo(e.invNo)&&normNo(x.invNo)===normNo(e.invNo)?` ورقم الفاتورة نفسه (${esc(x.invNo)})`:""}`).join("، ")}. <button type="button" class="btn" id="dupForce">حفظ رغم التكرار</button>`;
+  const fb2=form.querySelector("#dupForce"); if(fb2) fb2.onclick=()=>{ form.dataset.force="1"; form.requestSubmit?form.requestSubmit():form.dispatchEvent(new Event("submit",{cancelable:true})); };
+  form.querySelectorAll("input,select").forEach(i=>i.addEventListener("input",()=>{ form.dataset.force=""; },{once:true}));
+  return true;
+}
+function dupIds(list){ const ids=new Set(); (list||[]).forEach(x=>{ if(findDups(list,x,x.id).length) ids.add(x.id); }); return ids; }
 function viewCustodyList(){
   const all=Object.values(custCache).sort(byDate(custSort,"createdAt"));
   const open=all.filter(c=>c.status!=="closed"), closed=all.filter(c=>c.status==="closed");
@@ -1833,6 +1853,7 @@ function viewCustody(cid){
         <div class="up-note">صُرف ${pct}٪ ${open?"":"· العهدة مُصفّاة"+(c.closedAt?" في "+esc(new Date(c.closedAt).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn")):"")}</div>
       </div>
       ${al.map(a=>`<div class="cust-alert">${esc(a.t)}</div>`).join("")}
+      ${list&&dupIds(list).size?`<div class="cust-alert">تنبيه: ${dupIds(list).size===2?"يوجد مصروفان متشابهان":`يوجد ${fmt(dupIds(list).size)} مصروفات متشابهة`} (نفس التاريخ والمبلغ أو رقم الفاتورة). راجعها في الجدول.</div>`:""}
     </div>
     ${open?`<form id="exForm" class="card ex-form">
       <h3 class="h3" style="margin:0">تسجيل مصروف</h3>
@@ -1841,6 +1862,7 @@ function viewCustody(cid){
         <label class="f">المبلغ (ريال)<input class="inp num" id="exAmount" inputmode="decimal" required></label>
       </div>
       <label class="f">البيان<input class="inp" id="exDesc" placeholder="مثال: شراء أدوات كهربائية لمجمع ترتيل" required></label>
+      <label class="f">رقم الفاتورة (اختياري)<input class="inp" id="exNo" dir="ltr"></label>
       <label class="f">التصنيف<select class="inp" id="exCat">${EXP_CATS.map(k=>`<option>${k}</option>`).join("")}</select></label>
       <label class="f">الفاتورة (صورة أو PDF)<input class="inp" type="file" id="exFile" accept="image/*,application/pdf"></label>
       <div class="tools"><button class="btn pri" id="exBtn" type="submit">إضافة المصروف</button><span id="exMsg" class="up-note" role="status"></span></div>
@@ -1848,9 +1870,9 @@ function viewCustody(cid){
     <div class="card" style="margin-top:14px">
       <h3 class="h3" style="margin:0 0 10px">المصروفات${list?` (${fmt(list.length)})`:""}</h3>
       ${list==null?`<div class="up-note">جارٍ التحميل…</div>`: !list.length?`<div class="up-note">لم تُسجَّل مصروفات بعد.</div>`:`<div class="tbl-wrap"><table style="min-width:640px"><tr><th>م</th><th><button class="th-sort" id="expSortBtn">التاريخ ${expSort==="asc"?"▲":"▼"}</button></th><th>البيان</th><th>التصنيف</th><th>المبلغ</th><th>الفاتورة</th><th></th></tr>
-        ${list.map((x,i)=>`<tr><td class="m num">${i+1}</td><td class="num" style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.desc)}</td><td style="white-space:nowrap">${esc(x.cat||"—")}</td><td class="num" style="white-space:nowrap">${fmt(num(x.amount))}</td>
+        ${(()=>{ const dd=dupIds(list); return list.map((x,i)=>`<tr${dd.has(x.id)?' class="dup"':""}><td class="m num">${i+1}</td><td class="num" style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.desc)}${x.invNo?`<div class="up-note" style="font-size:12px">فاتورة رقم ${esc(x.invNo)}</div>`:""}${dd.has(x.id)?`<div class="dup-tag">مكرر محتمل: نفس التاريخ والمبلغ أو رقم الفاتورة</div>`:""}</td><td style="white-space:nowrap">${esc(x.cat||"—")}</td><td class="num" style="white-space:nowrap">${fmt(num(x.amount))}</td>
           <td>${x.invoiceId?`<button class="btn" data-inv="${x.invoiceId}">عرض</button>`:`<span class="up-warn" style="font-size:12.5px">بدون فاتورة</span>`}</td>
-          <td style="white-space:nowrap">${open||isAdmin()?`<a class="btn" href="#expense-${cid}-${x.id}" style="padding:5px 10px">تعديل</a>`:""}${open?`<button class="del" data-exdel="${x.id}" aria-label="حذف المصروف">×</button>`:""}</td></tr>`).join("")}
+          <td style="white-space:nowrap">${open||isAdmin()?`<a class="btn" href="#expense-${cid}-${x.id}" style="padding:5px 10px">تعديل</a>`:""}${open?`<button class="del" data-exdel="${x.id}" aria-label="حذف المصروف">×</button>`:""}</td></tr>`).join(""); })()}
         <tr class="total"><td></td><td></td><td>الإجمالي</td><td></td><td class="num">${fmt(spent)}</td><td></td><td></td></tr></table></div>`}
     </div>
     ${!open?`<div class="card acct" style="margin-top:14px"><h3 class="h3" style="margin:0">تقرير المحاسب</h3>
@@ -1883,13 +1905,14 @@ function bindCustody(cid){
   const c=custCache[cid]; if(!c) return;
   const f=$("#exForm");
   if(f) f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#exMsg"), b=$("#exBtn");
-    const amount=num($("#exAmount").value), desc=$("#exDesc").value.trim(), exDate=$("#exDate").value, exCat=$("#exCat").value, file=$("#exFile").files[0]; if(!(amount>0)||!desc){ msg.className="up-warn"; msg.textContent="اكتب المبلغ والبيان."; return; }
+    const amount=num($("#exAmount").value), desc=$("#exDesc").value.trim(), exDate=$("#exDate").value, exCat=$("#exCat").value, invNo=$("#exNo").value.trim(), file=$("#exFile").files[0]; if(!(amount>0)||!desc){ msg.className="up-warn"; msg.textContent="اكتب المبلغ والبيان."; return; }
+    if(dupWarn(f,msg,findDups(expCache.list,{date:exDate,amount,invNo}),{invNo})) return; f.dataset.force="";
     b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
     try{
       let invoiceId=null, invoiceName="";
       if(file){ msg.textContent="جارٍ تجهيز الفاتورة…"; const data=await fileToInvoice(file); const ref=await fb.db.collection("invoices").add({owner:c.owner,cid,name:file.name,type:data.slice(5,data.indexOf(";")),data,createdAt:Date.now()}); invoiceId=ref.id; invoiceName=file.name; }
       const batch=fb.db.batch(); const er=fb.db.collection("custodies").doc(cid).collection("expenses").doc();
-      batch.set(er,{owner:c.owner,date:exDate,amount,desc,cat:exCat,invoiceId,invoiceName,createdAt:Date.now(),createdBy:me.uid});
+      batch.set(er,{owner:c.owner,date:exDate,amount,desc,cat:exCat,invNo,invoiceId,invoiceName,createdAt:Date.now(),createdBy:me.uid});
       batch.update(fb.db.doc("custodies/"+cid),{spent:firebase.firestore.FieldValue.increment(amount)});
       await batch.commit(); toast("أُضيف المصروف وخُصم من العهدة");
       const after=num(c.spent)+amount; if(num(c.amount)&&after>=num(c.amount)*CUST_SPENT_ALERT) setTimeout(()=>toast(`تنبيه: صُرف ${Math.round(after/num(c.amount)*100)}٪ من العهدة`),2400);
