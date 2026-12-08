@@ -41,6 +41,11 @@ service cloud.firestore {
       }
     }
 
+    match /settings/{sid} {
+      allow read: if approved();
+      allow write: if isAdmin();
+    }
+
     match /invoices/{iid} {
       allow read: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
       allow create: if isAdmin() || (approved() && request.resource.data.owner == request.auth.uid);

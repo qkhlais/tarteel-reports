@@ -351,6 +351,10 @@ a.btn:not(.pri){color:var(--ink)}
 @media (max-width:600px){ .cust-nums{grid-template-columns:1fr} }
 .th-sort{border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;padding:0}
 .acct{display:grid;gap:10px}
+.names-card{display:grid;gap:10px;margin:0 0 6px}
+.names-card>b{color:var(--accent)}
+.names{border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;display:grid;gap:10px;margin:0}
+.names legend{padding:0 6px;font-weight:600;color:var(--accent);font-size:14px}
 tr.dup td{background:var(--warn-soft)}
 .dup-tag{display:inline-block;margin-top:3px;font-size:11.5px;color:var(--warn);font-weight:600}
 .acct-modes{display:grid;gap:8px;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
@@ -1554,9 +1558,28 @@ function custAlerts(c){
   return out;
 }
 function custAlertCount(){ return Object.values(custCache).filter(c=>custAlerts(c).length).length; }
+let custSettings={};
+function namesFields(p,c){ return `<label class="f">اسم مستلم العهدة (يظهر في التوقيع)<input class="inp" id="${p}SignOwner" value="${esc((c&&c.signOwner)||"")}" placeholder="${esc((c&&c.ownerName)||"إن تُرك فارغاً يُستخدم اسم الحساب")}"></label>`; }
+function readNames(p){ return {signOwner:$("#"+p+"SignOwner").value.trim()}; }
+async function saveNameDefaults(){}
+// accountant & executive director names: one editable setting used in every custody report
+function namesCard(){ if(!isAdmin()) return "";
+  return `<form id="nmForm" class="card names-card"><b>أسماء التوقيع في تقارير العُهد</b>
+    <div class="row"><label class="f">اسم المحاسب<input class="inp" id="nmAcc" value="${esc(custSettings.accountant||"")}" placeholder="اكتب اسم المحاسب"></label>
+    <label class="f">اسم المدير التنفيذي<input class="inp" id="nmDir" value="${esc(custSettings.director||"")}" placeholder="اكتب اسم المدير التنفيذي"></label></div>
+    <div class="tools" style="margin:0"><button class="btn pri" id="nmBtn" type="submit">حفظ الأسماء</button><span id="nmMsg" class="up-note" role="status">${custSettings.accountant||custSettings.director?"تظهر هذه الأسماء في كل تقارير العُهد، وتقدر تغيّرها متى احتجت.":"لم تُحفظ أسماء بعد."}</span></div></form>`; }
+function bindNamesCard(){ const f=$("#nmForm"); if(!f) return;
+  f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#nmMsg"), b=$("#nmBtn"); b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
+    const n={...custSettings, accountant:$("#nmAcc").value.trim(), director:$("#nmDir").value.trim()};
+    const prev=custSettings; custSettings=n;
+    try{ await fb.db.doc("settings/custody").set(n); const m=$("#nmMsg"); if(m) m.textContent="حُفظت الأسماء، وستظهر في كل تقارير العُهد."; toast("حُفظت الأسماء"); }catch(err){ custSettings=prev; const m=$("#nmMsg"); if(m){ m.className="up-warn"; m.textContent=errMsg(err); } }
+    const bb=$("#nmBtn"); if(bb) bb.disabled=false; }; }
+function sigBlock(c){ const d="................"; const v=x=>x?esc(x):d;
+  return `<div><b>مستلم العهدة</b>الاسم: ${v(c.signOwner||c.ownerName)}<br>التوقيع: ${d}</div><div><b>المحاسب</b>الاسم: ${v(custSettings.accountant)}<br>التوقيع: ${d}</div><div><b>المدير التنفيذي</b>الاسم: ${v(custSettings.director)}<br>التوقيع: ${d}</div>`; }
 function subscribeCustody(){
   if(unsubCust){ unsubCust(); unsubCust=null; } custCache={};
   if(!canCust()) return;
+  fb.db.doc("settings/custody").get().then(d=>{ custSettings=d.exists?d.data():{}; if(route().page==="cust" && !document.activeElement?.matches?.(".inp")) render(); }).catch(()=>{});
   let q=fb.db.collection("custodies"); if(!isAdmin()) q=q.where("owner","==",me.uid);
   unsubCust=q.onSnapshot(snap=>{ const n={}; snap.forEach(d=>{ n[d.id]={id:d.id,...d.data()}; }); custCache=n;
     const r=route(); if((r.page&&String(r.page).startsWith("cust"))||r.page==="home"){ if(!document.activeElement?.matches?.(".inp,textarea,select")) render(); } else paintCustBadge(); },
@@ -1609,6 +1632,7 @@ function custCSV(c,rows,disp){
   L.push([q("المستلم"),q(c.ownerName||"")].join(",")); L.push([q("تاريخ الاستلام"),q(c.date)].join(","));
   L.push([q("طريقة الاستلام"),q((c.method||"")+(c.ref?" - "+c.ref:""))].join(",")); L.push([q("مبلغ العهدة"),amt].join(","));
   if(c.closedAt) L.push([q("تاريخ التصفية"),q(dstr(new Date(c.closedAt)))].join(","));
+  L.push([q("اسم المستلم"),q(c.signOwner||c.ownerName||"")].join(",")); L.push([q("المحاسب"),q(custSettings.accountant||"")].join(",")); L.push([q("المدير التنفيذي"),q(custSettings.director||"")].join(","));
   L.push("");
   L.push(["م","التاريخ","البيان","التصنيف","المبلغ","الفاتورة"].map(q).join(","));
   disp.forEach((x,i)=>L.push([i+1,q(x.date),q(x.desc),q(x.cat),x.amount,q(x.group?x.ref:(x.file?x.file+"."+invExt(x.invoiceType||""):"لا توجد"))].join(",")));
@@ -1647,7 +1671,7 @@ async function printAccountant(cid,btn){
     <div class="pp-sec"><div class="pp-sh"><b>4</b>الخلاصة</div><div class="pp-sb"><div class="pp-kpis">
       <div class="pp-kpi"><div>مبلغ العهدة</div><b>${fmt(amt)}</b></div><div class="pp-kpi"><div>إجمالي المصروفات</div><b>${fmt(spent)}</b></div><div class="pp-kpi"><div>${amt-spent>=0?"المتبقي (يُعاد)":"الزيادة (تُصرف للمستلم)"}</div><b>${fmt(Math.abs(amt-spent))}</b></div><div class="pp-kpi"><div>عدد الفواتير</div><b>${rows.length-noInv} من ${rows.length}</b></div></div>
       ${noInv?`<div style="margin-top:6px;color:#a8641b">يوجد ${noInv} مصروف بدون فاتورة.</div>`:""}</div></div>
-    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr"><div><b>مستلم العهدة</b>الاسم: ${esc(c.ownerName||"")}<br>التوقيع: ................</div><div><b>المحاسب</b>الاسم: ................<br>التوقيع: ................</div><div><b>المدير التنفيذي</b>الاسم: ................<br>التوقيع: ................</div></div>`);
+    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr">${sigBlock(c)}</div>`);
   rows.forEach(x=>{ const v=inv[x.invoiceId]; if(!v||String(v.type).includes("pdf")) return;
     html+=`<div class="pp cust"><div class="pp-in" style="padding-bottom:16px"><div class="pp-sec"><div class="pp-sh"><b>ف${x.n}</b>${esc(x.date)} · ${esc(x.desc)} · ${fmt(num(x.amount))} ريال</div></div>
       <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0"><img src="${v.data}" alt="" style="max-width:100%;max-height:960px;object-fit:contain"></div>
@@ -1679,6 +1703,7 @@ function viewCustodyEdit(cid){
       <div class="f">طريقة الاستلام<div class="seg">${["تحويل","شيك","نقداً"].map(m=>`<label><input type="radio" name="ceMethod" value="${m}" ${c.method===m?"checked":""}> ${m}</label>`).join("")}</div></div>
       <label class="f">رقم الشيك أو مرجع التحويل<input class="inp" id="ceRef" dir="ltr" value="${esc(c.ref||"")}"></label>
       <label class="f">الغرض أو ملاحظة<input class="inp" id="ceNote" value="${esc(c.note||"")}"></label>
+      ${namesFields("ce",c)}
       <div class="tools"><button class="btn pri" id="ceBtn" type="submit">حفظ التعديل</button><a class="btn" href="#custody-${cid}">إلغاء</a></div>
       <div id="ceMsg" class="up-note" role="status"></div>
     </form></div>`;
@@ -1686,7 +1711,8 @@ function viewCustodyEdit(cid){
 function bindCustodyEdit(cid){
   const f=$("#ceForm"); if(!f) return; const c=custCache[cid];
   f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#ceMsg"), b=$("#ceBtn");
-    const upd={method:(app.querySelector('input[name="ceMethod"]:checked')||{}).value||c.method||"تحويل", ref:$("#ceRef").value.trim(), note:$("#ceNote").value.trim()};
+    const upd={method:(app.querySelector('input[name="ceMethod"]:checked')||{}).value||c.method||"تحويل", ref:$("#ceRef").value.trim(), note:$("#ceNote").value.trim(), ...readNames("ce")};
+
     if(isAdmin()){ const amount=num($("#ceAmount").value); if(!(amount>0)){ msg.className="up-warn"; msg.textContent="اكتب مبلغ العهدة."; return; }
       upd.amount=amount; upd.date=$("#ceDate").value; const os=$("#ceOwner"); if(os){ upd.owner=os.value; upd.ownerName=os.options[os.selectedIndex].text; } }
     b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
@@ -1764,7 +1790,7 @@ function printCustSummary(cid){
       <tr class="t"><td></td><td>الإجمالي</td><td>${fmt(rows.length)}</td><td></td><td>${fmt(spent)}</td><td></td></tr></table></div></div>
     <div class="pp-sec"><div class="pp-sh"><b>3</b>الخلاصة</div><div class="pp-sb"><div class="pp-kpis">
       <div class="pp-kpi"><div>مبلغ العهدة</div><b>${fmt(amt)}</b></div><div class="pp-kpi"><div>إجمالي المصروفات</div><b>${fmt(spent)}</b></div><div class="pp-kpi"><div>${amt-spent>=0?"المتبقي (يُعاد)":"الزيادة (تُصرف للمستلم)"}</div><b>${fmt(Math.abs(amt-spent))}</b></div></div></div></div>
-    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr"><div><b>مستلم العهدة</b>الاسم: ${esc(c.ownerName||"")}<br>التوقيع: ................</div><div><b>المحاسب</b>الاسم: ................<br>التوقيع: ................</div><div><b>المدير التنفيذي</b>الاسم: ................<br>التوقيع: ................</div></div>
+    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr">${sigBlock(c)}</div>
     <div class="pp-foot"><span>${esc(ASSOC)}</span><span>${todayISO()}</span></div>
   </div></div>`;
   document.body.appendChild(host);
@@ -1794,6 +1820,7 @@ function viewCustodyList(){
     <div class="hero" style="margin-bottom:14px"><div><h1>العُهد</h1><p>سجّل العهدة التي استلمتها، ثم كل مبلغ تصرفه مع فاتورته، ويُخصم تلقائياً من رصيدها.${open.length?` الرصيد المتبقي في العهد المفتوحة: <b>${fmt(tot)} ريال</b>.`:""}</p></div>
     <div class="tools" style="margin:0"><select class="inp" id="custSortSel" style="width:auto"><option value="desc" ${custSort==="desc"?"selected":""}>الأحدث أولاً</option><option value="asc" ${custSort==="asc"?"selected":""}>الأقدم أولاً</option></select><a class="btn pri" href="#custody-new">+ عهدة جديدة</a></div></div>
     ${custAlertBanner()}
+    ${namesCard()}
     <h3 class="h3">العهد المفتوحة</h3>
     ${open.length?`<div class="cust-grid">${open.map(custCard).join("")}</div>`:`<div class="arch-empty arch">لا توجد عهد مفتوحة. اضغط «عهدة جديدة» لتسجيل أول عهدة.</div>`}
     ${closed.length?`<h3 class="h3">العهد المُصفّاة</h3><div class="cust-grid">${closed.map(custCard).join("")}</div>`:""}
@@ -1812,6 +1839,7 @@ function viewCustodyNew(){
       </div>
       <div class="f">طريقة الاستلام<div class="seg"><label><input type="radio" name="cnMethod" value="تحويل" checked> تحويل</label><label><input type="radio" name="cnMethod" value="شيك"> شيك</label><label><input type="radio" name="cnMethod" value="نقداً"> نقداً</label></div></div>
       <label class="f">رقم الشيك أو مرجع التحويل (اختياري)<input class="inp" id="cnRef" dir="ltr"></label>
+      ${namesFields("cn",null)}
       <label class="f">الغرض أو ملاحظة (اختياري)<input class="inp" id="cnNote" placeholder="مثال: مصروفات الحلقات لشهر جمادى الآخرة"></label>
       <div class="tools"><button class="btn pri" id="cnBtn" type="submit">حفظ العهدة</button><a class="btn" href="#custody">إلغاء</a></div>
       <div id="cnMsg" class="up-note" role="status"></div>
@@ -1823,7 +1851,8 @@ function bindCustodyNew(){
     const ownerSel=$("#cnOwner"); const owner=ownerSel?ownerSel.value:me.uid;
     const ownerName=ownerSel?ownerSel.options[ownerSel.selectedIndex].text.replace(/ \(أنا\)$/,""):me.name;
     b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
-    try{ const ref=await fb.db.collection("custodies").add({owner,ownerName,date:$("#cnDate").value,amount,method:(app.querySelector('input[name="cnMethod"]:checked')||{}).value||"تحويل",ref:$("#cnRef").value.trim(),note:$("#cnNote").value.trim(),spent:0,status:"open",createdAt:Date.now(),createdBy:me.uid});
+    const names=readNames("cn");
+    try{ const ref=await fb.db.collection("custodies").add({owner,ownerName,...names,date:$("#cnDate").value,amount,method:(app.querySelector('input[name="cnMethod"]:checked')||{}).value||"تحويل",ref:$("#cnRef").value.trim(),note:$("#cnNote").value.trim(),spent:0,status:"open",createdAt:Date.now(),createdBy:me.uid});
       toast("حُفظت العهدة"); location.hash="custody-"+ref.id; }
     catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); b.disabled=false; } };
 }
@@ -1959,7 +1988,7 @@ function printCustody(cid){
       <tr class="t"><td></td><td></td><td>إجمالي المصروفات</td><td>${fmt(spent)}</td><td></td></tr></table></div></div>
     <div class="pp-sec"><div class="pp-sh"><b>3</b>الخلاصة</div><div class="pp-sb"><div class="pp-kpis">
       <div class="pp-kpi"><div>مبلغ العهدة</div><b>${fmt(amt)}</b></div><div class="pp-kpi"><div>إجمالي المصروفات</div><b>${fmt(spent)}</b></div><div class="pp-kpi"><div>${amt-spent>=0?"المتبقي (يُعاد)":"الزيادة (تُصرف للمستلم)"}</div><b>${fmt(Math.abs(amt-spent))}</b></div></div></div></div>
-    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr"><div><b>مستلم العهدة</b>الاسم: ${esc(c.ownerName||"")}<br>التوقيع: ................</div><div><b>المحاسب</b>الاسم: ................<br>التوقيع: ................</div><div><b>المدير التنفيذي</b>الاسم: ................<br>التوقيع: ................</div></div>
+    <div class="pp-sig" style="grid-template-columns:1fr 1fr 1fr">${sigBlock(c)}</div>
     <div class="pp-foot"><span>${esc(ASSOC)}</span><span>${todayISO()}</span></div>
   </div></div>`;
   document.body.appendChild(host);
@@ -1981,7 +2010,7 @@ function bind(r){
   if(r.page==="custone"){ bindCustody(r.cid); return; }
   if(r.page==="custedit"){ bindCustodyEdit(r.cid); return; }
   if(r.page==="expedit"){ bindExpenseEdit(r.cid,r.eid); return; }
-  if(r.page==="cust"){ const ss=$("#custSortSel"); if(ss) ss.onchange=()=>{ custSort=ss.value; ls.set("tarteel_cust_sort",custSort); render(); }; return; }
+  if(r.page==="cust"){ bindNamesCard(); const ss=$("#custSortSel"); if(ss) ss.onchange=()=>{ custSort=ss.value; ls.set("tarteel_cust_sort",custSort); render(); }; return; }
   if(r.page==="home" && $("#mig")){ $("#mig").onclick=async()=>{ const b=$("#mig"); b.disabled=true; b.textContent="جارٍ النقل…"; const n=await migrateLocal(); toast(n?`نُقل ${n} تقرير إلى السحابة`:"لا توجد تقارير أحدث لنقلها"); b.disabled=false; b.textContent="نقل التقارير المحفوظة على هذا الجهاز إلى السحابة"; }; }
   if(r.page==="home" && $("#bkOut")){
     $("#bkOut").onclick=()=>{ const blob=new Blob([JSON.stringify(reportsCache,null,1)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="تقارير-ترتيل-"+todayISO()+".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); };
