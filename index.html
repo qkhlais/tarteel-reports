@@ -343,6 +343,11 @@ a.btn:not(.pri){color:var(--ink)}
 @media (max-width:600px){ .cust-nums{grid-template-columns:1fr} }
 .th-sort{border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;padding:0}
 .acct{display:grid;gap:10px}
+.acct-modes{display:grid;gap:8px;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.acct-mode{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.acct-mode small{color:var(--muted)}
+.acct-mode .seg{margin:0}
+.acct-mode .seg label{padding:5px 10px;font-size:13.5px}
 .pdf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .pdf-msg{font-size:13px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -1551,7 +1556,20 @@ function custCard(c){
     ${al.map(a=>`<div class="up-warn" style="font-size:13px">${esc(a.t)}</div>`).join("")}</a>`;
 }
 /* ---- custody: sorting, categories, accountant package ---- */
-const EXP_CATS=["مواد وأدوات","صيانة","ضيافة","نقل ومواصلات","مطبوعات وقرطاسية","جوائز وهدايا","رسوم وخدمات","أخرى"];
+const EXP_CATS=["مواد وأدوات","صيانة","ضيافة","نقل ومواصلات","مطبوعات وقرطاسية","جوائز وهدايا","اشتراك منصات","رسائل جوال","حملات إعلانية","رسوم وخدمات","أخرى"];
+// how each category appears in the accountant report: "items" (each expense) or "group" (one total line)
+function acctModes(cid){ return ls.get("tarteel_acct_modes_"+cid)||{}; }
+function setAcctMode(cid,cat,m){ const o=acctModes(cid); o[cat]=m; ls.set("tarteel_acct_modes_"+cid,o); }
+function refList(ns){ const r=[]; let a=null,b=null; ns.sort((x,y)=>x-y).forEach(n=>{ if(a==null){a=b=n;} else if(n===b+1){b=n;} else { r.push(a===b?`ف${a}`:`ف${a}–ف${b}`); a=b=n; } }); if(a!=null) r.push(a===b?`ف${a}`:`ف${a}–ف${b}`); return r.join("، "); }
+function acctDisplay(cid,rows,inv){
+  const modes=acctModes(cid), out=[], seen={};
+  rows.forEach(x=>{ const cat=x.cat||"غير مصنف";
+    if(modes[cat]==="group"){ if(seen[cat]) return; seen[cat]=1; const g=rows.filter(y=>(y.cat||"غير مصنف")===cat);
+      const ns=g.filter(y=>y.invoiceId).map(y=>y.n), miss=g.length-ns.length;
+      out.push({group:true,cat,date:g.length>1?`${g[0].date} إلى ${g[g.length-1].date}`:g[0].date,desc:`${cat}: ${g.length===1?"مصروف واحد":g.length===2?"مصروفان":g.length<11?fmt(g.length)+" مصروفات":fmt(g.length)+" مصروفاً"}`,amount:g.reduce((a,y)=>a+num(y.amount),0),ref:(ns.length?refList(ns):"")+(miss?(ns.length?` (و${miss} بدون فاتورة)`:"لا توجد"):"")}); }
+    else out.push({cat,date:x.date,desc:x.desc,amount:num(x.amount),ref:x.invoiceId?(inv&&inv[x.invoiceId]&&String(inv[x.invoiceId].type).includes("pdf")?`ف${x.n} (PDF)`:`ف${x.n}`):"لا توجد",file:x.file,invoiceType:x.invoiceType}); });
+  return out;
+}
 let custSort=(ls.get("tarteel_cust_sort")||"desc"), expSort=(ls.get("tarteel_exp_sort")||"asc");
 const byDate=(dir,ka,kb)=>(a,b)=>{ const r=String(a.date).localeCompare(String(b.date))||((a[ka]||0)-(b[kb||ka]||0)); return dir==="asc"?r:-r; };
 function invExt(type){ return String(type).includes("pdf")?"pdf":"jpg"; }
@@ -1561,7 +1579,7 @@ async function loadInvoices(list){
 function acctRows(c,list){ return list.slice().sort(byDate("asc","createdAt")).map((x,i)=>({...x,n:i+1,file:x.invoiceId?`${String(i+1).padStart(2,"0")}-${x.date}-${num(x.amount)}`:""})); }
 function catSummary(rows){ const g={}; rows.forEach(x=>{ const k=x.cat||"غير مصنف"; g[k]=(g[k]||0)+num(x.amount); }); return Object.entries(g).sort((a,b)=>b[1]-a[1]); }
 function custFileBase(c){ return `عهدة-${String(c.ownerName||"").replace(/[\\/:*?"<>|]/g,"").trim()}-${c.date}`; }
-function custCSV(c,rows){
+function custCSV(c,rows,disp){
   const amt=num(c.amount), spent=rows.reduce((a,x)=>a+num(x.amount),0);
   const q=v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`;
   const L=[];
@@ -1571,7 +1589,7 @@ function custCSV(c,rows){
   if(c.closedAt) L.push([q("تاريخ التصفية"),q(dstr(new Date(c.closedAt)))].join(","));
   L.push("");
   L.push(["م","التاريخ","البيان","التصنيف","المبلغ","الفاتورة"].map(q).join(","));
-  rows.forEach(x=>L.push([x.n,q(x.date),q(x.desc),q(x.cat||"غير مصنف"),num(x.amount),q(x.file?x.file+"."+invExt(x.invoiceType||""):"لا توجد")].join(",")));
+  disp.forEach((x,i)=>L.push([i+1,q(x.date),q(x.desc),q(x.cat),x.amount,q(x.group?x.ref:(x.file?x.file+"."+invExt(x.invoiceType||""):"لا توجد"))].join(",")));
   L.push(["","",q("إجمالي المصروفات"),"",spent,""].join(","));
   L.push(["","",q(amt-spent>=0?"المتبقي (يُعاد)":"الزيادة (تُصرف للمستلم)"),"",Math.abs(amt-spent),""].join(","));
   L.push(""); L.push([q("التصنيف"),q("الإجمالي")].join(",")); catSummary(rows).forEach(([k,v])=>L.push([q(k),v].join(",")));
@@ -1579,13 +1597,13 @@ function custCSV(c,rows){
 }
 function saveBlob(blob,name){ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); }
 async function acctExcel(cid,btn){ const c=custCache[cid]; const rows=acctRows(c,expCache.list||[]); const inv=await loadInvoices(rows); rows.forEach(x=>{ if(inv[x.invoiceId]) x.invoiceType=inv[x.invoiceId].type; });
-  saveBlob(new Blob([custCSV(c,rows)],{type:"text/csv;charset=utf-8"}),custFileBase(c)+".csv"); }
+  saveBlob(new Blob([custCSV(c,rows,acctDisplay(cid,rows,inv))],{type:"text/csv;charset=utf-8"}),custFileBase(c)+".csv"); }
 async function acctZip(cid,btn){
   if(!window.JSZip){ toast("تعذّر تحميل أداة الضغط، تحقق من الاتصال"); return; }
   const old=btn.textContent; btn.disabled=true; btn.textContent="جارٍ تجهيز الملف…";
   try{ const c=custCache[cid]; const rows=acctRows(c,expCache.list||[]); const inv=await loadInvoices(rows); const zip=new JSZip(); let n=0;
     rows.forEach(x=>{ const v=inv[x.invoiceId]; if(!v) return; x.invoiceType=v.type; zip.file(x.file+"."+invExt(v.type), v.data.split(",")[1], {base64:true}); n++; });
-    zip.file(custFileBase(c)+".csv", custCSV(c,rows));
+    zip.file(custFileBase(c)+".csv", custCSV(c,rows,acctDisplay(cid,rows,inv)));
     saveBlob(await zip.generateAsync({type:"blob"}), custFileBase(c)+".zip"); toast(`حُمّل ملف فيه ${n} فاتورة وكشف Excel`);
   }catch(e){ toast("تعذّر تجهيز الملف"); }
   btn.disabled=false; btn.textContent=old;
@@ -1601,7 +1619,7 @@ async function printAccountant(cid,btn){
       <span>المستلم: <b>${esc(c.ownerName||"")}</b></span><span>تاريخ الاستلام: <b>${esc(c.date)}</b></span><span>طريقة الاستلام: <b>${esc(c.method||"")}${c.ref?" · "+esc(c.ref):""}</b></span>
       <span>مبلغ العهدة: <b>${fmt(amt)} ريال</b></span>${closed?`<span>تاريخ التصفية: <b>${closed}</b></span><span>مدة العهدة: <b>${fmt(Math.round((localDate(closed)-localDate(c.date))/86400000))} يوماً</b></span>`:""}${c.note?`<span>الغرض: <b>${esc(c.note)}</b></span>`:""}</div></div></div>
     <div class="pp-sec"><div class="pp-sh"><b>2</b>المصروفات مرتبة بالتاريخ</div><div class="pp-sb"><table><tr><th style="width:26px">م</th><th>التاريخ</th><th>البيان</th><th>التصنيف</th><th>المبلغ (ريال)</th><th>الفاتورة</th></tr>
-      ${rows.map(x=>`<tr><td class="m">${x.n}</td><td>${esc(x.date)}</td><td>${esc(x.desc)}</td><td>${esc(x.cat||"غير مصنف")}</td><td>${fmt(num(x.amount))}</td><td>${x.invoiceId?(inv[x.invoiceId]&&String(inv[x.invoiceId].type).includes("pdf")?`ف${x.n} (PDF)`:`ف${x.n}`):"لا توجد"}</td></tr>`).join("")}
+      ${acctDisplay(cid,rows,inv).map((x,i)=>`<tr${x.group?' style="background:#faf6f0"':""}><td class="m">${i+1}</td><td>${esc(x.date)}</td><td>${esc(x.desc)}</td><td>${esc(x.cat)}</td><td>${fmt(x.amount)}</td><td>${esc(x.ref)}</td></tr>`).join("")}
       <tr class="t"><td></td><td></td><td>إجمالي المصروفات</td><td></td><td>${fmt(spent)}</td><td></td></tr></table></div></div>
     <div class="pp-sec"><div class="pp-sh"><b>3</b>المصروفات حسب التصنيف</div><div class="pp-sb"><table><tr><th>التصنيف</th><th>الإجمالي (ريال)</th><th>النسبة</th></tr>${cats.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${fmt(v)}</td><td>${spent?Math.round(v/spent*100):0}٪</td></tr>`).join("")}</table></div></div>
     <div class="pp-sec"><div class="pp-sh"><b>4</b>الخلاصة</div><div class="pp-sb"><div class="pp-kpis">
@@ -1707,6 +1725,7 @@ function viewCustody(cid){
     </div>
     ${!open?`<div class="card acct" style="margin-top:14px"><h3 class="h3" style="margin:0">تقرير المحاسب</h3>
       <div class="up-note">العهدة مُصفّاة. جهّز للمحاسب التقرير مرتباً بالتاريخ مع صور الفواتير، أو حمّل الكشف بصيغة Excel مع ملفات الفواتير.</div>
+      ${(()=>{ const cats=[...new Set((expCache.list||[]).map(x=>x.cat||"غير مصنف"))]; const m=acctModes(cid); return cats.length?`<div class="acct-modes"><b>طريقة ظهور كل تصنيف في التقرير</b>${cats.map(k=>`<div class="acct-mode"><span>${esc(k)} <small>(${fmt((expCache.list||[]).filter(x=>(x.cat||"غير مصنف")===k).length)})</small></span><div class="seg"><label><input type="radio" name="am-${esc(k)}" data-acat="${esc(k)}" value="items" ${m[k]!=="group"?"checked":""}> كل فاتورة في سطر</label><label><input type="radio" name="am-${esc(k)}" data-acat="${esc(k)}" value="group" ${m[k]==="group"?"checked":""}> مبلغ كلي واحد</label></div></div>`).join("")}</div>`:""; })()}
       <div class="tools"><button class="btn pri" id="acPrint">طباعة تقرير المحاسب مع الفواتير</button><button class="btn" id="acXls">تحميل كشف Excel</button><button class="btn" id="acZip">تحميل الفواتير والكشف (ZIP)</button></div></div>`:""}
     <div class="tools" style="margin-top:14px">
       <button class="btn" id="cuPrint">طباعة كشف العهدة</button>
@@ -1768,6 +1787,7 @@ function bindCustody(cid){
   const ap=$("#acPrint"); if(ap) ap.onclick=()=>printAccountant(cid,ap);
   const ax=$("#acXls"); if(ax) ax.onclick=()=>acctExcel(cid,ax);
   const az=$("#acZip"); if(az) az.onclick=()=>acctZip(cid,az);
+  app.querySelectorAll("[data-acat]").forEach(r=>r.onchange=()=>{ if(r.checked) setAcctMode(cid,r.dataset.acat,r.value); });
 }
 function printCustody(cid){
   const c=custCache[cid], list=(expCache.list||[]).slice().sort(byDate("asc","createdAt")), amt=num(c.amount), spent=list.reduce((a,x)=>a+num(x.amount),0);
