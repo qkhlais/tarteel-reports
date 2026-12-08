@@ -1565,14 +1565,20 @@ async function saveNameDefaults(){}
 // accountant & executive director names: one editable setting used in every custody report
 function namesCard(){ if(!isAdmin()) return "";
   return `<form id="nmForm" class="card names-card"><b>أسماء التوقيع في تقارير العُهد</b>
+    <label class="f">اسمك (يظهر بدل البريد في المنصة وفي عُهدك)<input class="inp" id="nmMe" value="${esc(/@/.test(me.name)?"":me.name)}" placeholder="مثال: د. فيصل محمد الفجري"></label>
     <div class="row"><label class="f">اسم المحاسب<input class="inp" id="nmAcc" value="${esc(custSettings.accountant||"")}" placeholder="اكتب اسم المحاسب"></label>
     <label class="f">اسم المدير التنفيذي<input class="inp" id="nmDir" value="${esc(custSettings.director||"")}" placeholder="اكتب اسم المدير التنفيذي"></label></div>
     <div class="tools" style="margin:0"><button class="btn pri" id="nmBtn" type="submit">حفظ الأسماء</button><span id="nmMsg" class="up-note" role="status">${custSettings.accountant||custSettings.director?"تظهر هذه الأسماء في كل تقارير العُهد، وتقدر تغيّرها متى احتجت.":"لم تُحفظ أسماء بعد."}</span></div></form>`; }
 function bindNamesCard(){ const f=$("#nmForm"); if(!f) return;
   f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#nmMsg"), b=$("#nmBtn"); b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
     const n={...custSettings, accountant:$("#nmAcc").value.trim(), director:$("#nmDir").value.trim()};
-    const prev=custSettings; custSettings=n;
-    try{ await fb.db.doc("settings/custody").set(n); const m=$("#nmMsg"); if(m) m.textContent="حُفظت الأسماء، وستظهر في كل تقارير العُهد."; toast("حُفظت الأسماء"); }catch(err){ custSettings=prev; const m=$("#nmMsg"); if(m){ m.className="up-warn"; m.textContent=errMsg(err); } }
+    const prev=custSettings; custSettings=n; const myName=$("#nmMe").value.trim();
+    try{ await fb.db.doc("settings/custody").set(n);
+      if(myName && myName!==me.name){ const old=me.name; me.name=myName;
+        await fb.db.doc("users/"+me.uid).set({name:myName,email:me.email,role:"admin",dept:null},{merge:true});
+        // replace the e-mail shown as recipient on this account's custodies
+        const mine=Object.values(custCache).filter(c=>c.owner===me.uid && (!c.ownerName||c.ownerName===old||/@/.test(c.ownerName)));
+        if(mine.length){ const batch=fb.db.batch(); mine.forEach(c=>batch.update(fb.db.doc("custodies/"+c.id),{ownerName:myName})); await batch.commit(); } } const m=$("#nmMsg"); if(m) m.textContent="حُفظت الأسماء، وستظهر في كل تقارير العُهد."; toast("حُفظت الأسماء"); }catch(err){ custSettings=prev; const m=$("#nmMsg"); if(m){ m.className="up-warn"; m.textContent=errMsg(err); } }
     const bb=$("#nmBtn"); if(bb) bb.disabled=false; }; }
 function sigBlock(c){ const d="................"; const v=x=>x?esc(x):d;
   return `<div><b>مستلم العهدة</b>الاسم: ${v(c.signOwner||c.ownerName)}<br>التوقيع: ${d}</div><div><b>المحاسب</b>الاسم: ${v(custSettings.accountant)}<br>التوقيع: ${d}</div><div><b>المدير التنفيذي</b>الاسم: ${v(custSettings.director)}<br>التوقيع: ${d}</div>`; }
