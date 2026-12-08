@@ -31,20 +31,20 @@ service cloud.firestore {
       allow read: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
       allow create: if isAdmin() || (approved() && request.resource.data.owner == request.auth.uid);
       allow update: if isAdmin() || (approved() && resource.data.owner == request.auth.uid
-        && request.resource.data.owner == request.auth.uid && request.resource.data.amount == resource.data.amount);
+        && request.resource.data.owner == request.auth.uid && request.resource.data.amount == resource.data.amount
+        && request.resource.data.date == resource.data.date);
       allow delete: if isAdmin();
 
       match /expenses/{eid} {
         allow read: if isAdmin() || (approved() && custody(cid).owner == request.auth.uid);
-        allow create, delete: if isAdmin() || (approved() && custody(cid).owner == request.auth.uid && custody(cid).status == 'open');
-        allow update: if isAdmin();
+        allow create, update, delete: if isAdmin() || (approved() && custody(cid).owner == request.auth.uid && custody(cid).status == 'open');
       }
     }
 
     match /invoices/{iid} {
       allow read: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
       allow create: if isAdmin() || (approved() && request.resource.data.owner == request.auth.uid);
-      allow delete: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
+      allow update, delete: if isAdmin() || (approved() && resource.data.owner == request.auth.uid);
     }
   }
 }

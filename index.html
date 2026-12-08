@@ -718,6 +718,8 @@ function route(){
   if(h==="users") return {page:"users"};
   if(h==="custody") return {page:"cust"};
   if(h==="custody-new") return {page:"custnew"};
+  { const ce=h.match(/^custody-edit-([A-Za-z0-9]+)$/); if(ce) return {page:"custedit",cid:ce[1]}; }
+  { const ee=h.match(/^expense-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/); if(ee) return {page:"expedit",cid:ee[1],eid:ee[2]}; }
   { const cm=h.match(/^custody-([A-Za-z0-9]+)$/); if(cm) return {page:"custone",cid:cm[1]}; }
   const m=h.match(/^(res|media)(?:-(\d|view|files))?$/);
   if(!m) return {page:"home"};
@@ -737,13 +739,15 @@ function render(){
   if(CLOUD && me && (r.page==="login"||r.page==="register")){ location.replace("#home"); return; }
   if(r.dk && !canDept(r.dk)){ location.replace("#home"); return; }
   if(r.page==="users" && !isAdmin()){ location.replace("#home"); return; }
-  if(String(r.page).startsWith("cust") && (!CLOUD || !canCust())){ location.replace("#home"); return; }
+  if((String(r.page).startsWith("cust")||r.page==="expedit") && (!CLOUD || !canCust())){ location.replace("#home"); return; }
   if(r.page==="login") body=viewLogin();
   else if(r.page==="register") body=viewRegister();
   else if(r.page==="users") body=viewUsers();
   else if(r.page==="cust") body=viewCustodyList();
   else if(r.page==="custnew") body=viewCustodyNew();
   else if(r.page==="custone") body=viewCustody(r.cid);
+  else if(r.page==="custedit") body=viewCustodyEdit(r.cid);
+  else if(r.page==="expedit") body=viewExpenseEdit(r.cid,r.eid);
   else if(CLOUD && me && me.noAccess && me.canCustody) body=`${custAlertBanner()}<div class="start"><h1>مرحباً ${esc(me.name)}</h1><div>حسابك مخصص لنظام العُهد.</div><a class="btn pri" href="#custody">العُهد</a></div>`;
   else if(CLOUD && me && me.noAccess) body=`<div class="start"><h1>حسابك بانتظار اعتماد الإدارة</h1><div>سُجّل حسابك${me.requested&&DEPTS[me.requested]?` وطلبت ${DEPTS[me.requested].name}`:""}. بعد أن تعتمده إدارة المنصة وتربطه بقسمك، تظهر لك تقارير القسم هنا.</div></div>`;
   else if(r.page==="home") body=viewHome();
@@ -752,7 +756,7 @@ function render(){
   else if(r.page==="sec") body=viewSection(r.dk,r.sid);
   else if(r.page==="view") body=viewReport(r.dk);
   else if(r.page==="files") body= r.dk==="res"? viewDonations(r.dk) : viewFiles(r.dk);
-  { const d=r.dk&&DEPTS[r.dk]; const pt={login:"تسجيل الدخول",register:"إنشاء حساب",users:"المستخدمون",cust:"العُهد",custnew:"عهدة جديدة",custone:"تفاصيل العهدة",view:"عرض التقرير",files:d&&r.dk==="res"?"تحليل ملف التبرعات":"تحليل ملفات المنصات"}[r.page]||(r.page==="sec"&&d?(d.sections.find(x=>x.id===r.sid)||{}).title:"");
+  { const d=r.dk&&DEPTS[r.dk]; const pt={login:"تسجيل الدخول",register:"إنشاء حساب",users:"المستخدمون",cust:"العُهد",custnew:"عهدة جديدة",custone:"تفاصيل العهدة",custedit:"تعديل العهدة",expedit:"تعديل مصروف",view:"عرض التقرير",files:d&&r.dk==="res"?"تحليل ملف التبرعات":"تحليل ملفات المنصات"}[r.page]||(r.page==="sec"&&d?(d.sections.find(x=>x.id===r.sid)||{}).title:"");
     document.title=[pt, d&&d.name, "منصة التقارير الشهرية | ترتيل"].filter(Boolean).join(" · "); }
   app.innerHTML = header(r) + `<main class="wrap">${(r.page==="home"&&!CLOUD)?`<div class="banner">تُحفظ التقارير تلقائياً على هذا الجهاز وفي هذا المتصفح. بعد الانتهاء حمّل التقرير PDF وأرسله، واحفظ نسخة احتياطية من الصفحة الرئيسية بين حين وآخر.</div>`:""}${body}</main>`;
   bind(r);
@@ -1556,7 +1560,7 @@ function custCard(c){
     ${al.map(a=>`<div class="up-warn" style="font-size:13px">${esc(a.t)}</div>`).join("")}</a>`;
 }
 /* ---- custody: sorting, categories, accountant package ---- */
-const EXP_CATS=["مواد وأدوات","صيانة","ضيافة","نقل ومواصلات","مطبوعات وقرطاسية","جوائز وهدايا","اشتراك منصات","رسائل جوال","حملات إعلانية","رسوم وخدمات","أخرى"];
+const EXP_CATS=["مواد وأدوات","صيانة","ضيافة","نقل ومواصلات","مطبوعات وقرطاسية","جوائز وهدايا","اشتراك منصات","رسائل جوال","حملات إعلانية","محضر صرف","رسوم وخدمات","أخرى"];
 // how each category appears in the accountant report: "items" (each expense) or "group" (one total line)
 function acctModes(cid){ return ls.get("tarteel_acct_modes_"+cid)||{}; }
 function setAcctMode(cid,cat,m){ const o=acctModes(cid); o[cat]=m; ls.set("tarteel_acct_modes_"+cid,o); }
@@ -1636,6 +1640,93 @@ async function printAccountant(cid,btn){
   btn.disabled=false; btn.textContent=old; setTimeout(()=>window.print(),150);
 }
 
+/* ---- custody & expense editing (each on its own page) ---- */
+const canEditCust=c=>isAdmin()||(c&&c.owner===me.uid&&c.status!=="closed");
+function viewCustodyEdit(cid){
+  const c=custCache[cid]; if(!c) return `<div class="start"><h1>العهدة غير موجودة</h1><a class="btn" href="#custody">رجوع إلى العُهد</a></div>`;
+  if(!canEditCust(c)) return `<div class="start"><h1>لا يمكن تعديل هذه العهدة</h1><div>العهدة مُصفّاة، وتعديلها للإدارة فقط.</div><a class="btn" href="#custody-${cid}">رجوع</a></div>`;
+  const adm=isAdmin();
+  if(adm && usersForCust==null){ fb.db.collection("users").get().then(s=>{ usersForCust=s.docs.map(d=>({id:d.id,...d.data()})).filter(u=>u.role&&u.role!=="pending"); if(route().page==="custedit") render(); }).catch(()=>{ usersForCust=[]; }); }
+  const owners=[{id:me.uid,name:me.name}].concat((usersForCust||[]).filter(u=>u.id!==me.uid).map(u=>({id:u.id,name:u.name||u.email})));
+  if(!owners.some(o=>o.id===c.owner)) owners.push({id:c.owner,name:c.ownerName||"المستلم الحالي"});
+  return `<div class="start" style="max-width:620px">
+    <h1>تعديل العهدة</h1>
+    <form id="ceForm" style="display:grid;gap:12px">
+      ${adm?`<label class="f">المستلم<select class="inp" id="ceOwner">${owners.map(o=>`<option value="${o.id}" ${o.id===c.owner?"selected":""}>${esc(o.name)}</option>`).join("")}</select></label>`:""}
+      <div class="row">
+        <label class="f">تاريخ الاستلام<input class="inp num" type="date" id="ceDate" value="${esc(c.date)}" ${adm?"":"disabled"} required></label>
+        <label class="f">المبلغ (ريال)<input class="inp num" id="ceAmount" inputmode="decimal" value="${esc(c.amount)}" ${adm?"":"disabled"} required></label>
+      </div>
+      ${adm?"":`<div class="up-note">تعديل التاريخ والمبلغ للإدارة فقط.</div>`}
+      <div class="f">طريقة الاستلام<div class="seg">${["تحويل","شيك","نقداً"].map(m=>`<label><input type="radio" name="ceMethod" value="${m}" ${c.method===m?"checked":""}> ${m}</label>`).join("")}</div></div>
+      <label class="f">رقم الشيك أو مرجع التحويل<input class="inp" id="ceRef" dir="ltr" value="${esc(c.ref||"")}"></label>
+      <label class="f">الغرض أو ملاحظة<input class="inp" id="ceNote" value="${esc(c.note||"")}"></label>
+      <div class="tools"><button class="btn pri" id="ceBtn" type="submit">حفظ التعديل</button><a class="btn" href="#custody-${cid}">إلغاء</a></div>
+      <div id="ceMsg" class="up-note" role="status"></div>
+    </form></div>`;
+}
+function bindCustodyEdit(cid){
+  const f=$("#ceForm"); if(!f) return; const c=custCache[cid];
+  f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#ceMsg"), b=$("#ceBtn");
+    const upd={method:(app.querySelector('input[name="ceMethod"]:checked')||{}).value||c.method||"تحويل", ref:$("#ceRef").value.trim(), note:$("#ceNote").value.trim()};
+    if(isAdmin()){ const amount=num($("#ceAmount").value); if(!(amount>0)){ msg.className="up-warn"; msg.textContent="اكتب مبلغ العهدة."; return; }
+      upd.amount=amount; upd.date=$("#ceDate").value; const os=$("#ceOwner"); if(os){ upd.owner=os.value; upd.ownerName=os.options[os.selectedIndex].text; } }
+    b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
+    try{
+      await fb.db.doc("custodies/"+cid).update(upd);
+      // keep the owner on expenses and invoices in step when the recipient changes
+      if(upd.owner && upd.owner!==c.owner){ const ex=await fb.db.collection("custodies").doc(cid).collection("expenses").get(); const batch=fb.db.batch();
+        ex.docs.forEach(d=>{ batch.update(d.ref?d.ref:fb.db.collection("custodies").doc(cid).collection("expenses").doc(d.id),{owner:upd.owner}); const iv=d.data().invoiceId; if(iv) batch.update(fb.db.doc("invoices/"+iv),{owner:upd.owner}); });
+        await batch.commit(); }
+      toast("حُفظ تعديل العهدة"); location.hash="custody-"+cid;
+    }catch(err){ msg.className="up-warn"; msg.textContent=errMsg(err); b.disabled=false; } };
+}
+function viewExpenseEdit(cid,eid){
+  const c=custCache[cid]; if(!c) return `<div class="start"><h1>العهدة غير موجودة</h1><a class="btn" href="#custody">رجوع إلى العُهد</a></div>`;
+  subscribeExpenses(cid);
+  if(expCache.list==null) return `<div class="arch-empty">جارٍ التحميل…</div>`;
+  const x=expCache.list.find(e=>e.id===eid);
+  if(!x) return `<div class="start"><h1>المصروف غير موجود</h1><a class="btn" href="#custody-${cid}">رجوع إلى العهدة</a></div>`;
+  if(!canEditCust(c)) return `<div class="start"><h1>لا يمكن تعديل هذا المصروف</h1><div>العهدة مُصفّاة، وتعديلها للإدارة فقط.</div><a class="btn" href="#custody-${cid}">رجوع</a></div>`;
+  const cats=EXP_CATS.includes(x.cat)||!x.cat?EXP_CATS:EXP_CATS.concat([x.cat]);
+  return `<div class="start" style="max-width:620px">
+    <h1>تعديل مصروف</h1><div class="up-note">عهدة ${fmt(num(c.amount))} ريال · ${esc(c.date)}${isAdmin()&&c.ownerName?" · "+esc(c.ownerName):""}</div>
+    <form id="eeForm" style="display:grid;gap:12px">
+      <div class="row">
+        <label class="f">التاريخ<input class="inp num" type="date" id="eeDate" value="${esc(x.date)}" required></label>
+        <label class="f">المبلغ (ريال)<input class="inp num" id="eeAmount" inputmode="decimal" value="${esc(x.amount)}" required></label>
+      </div>
+      <label class="f">البيان<input class="inp" id="eeDesc" value="${esc(x.desc)}" required></label>
+      <label class="f">التصنيف<select class="inp" id="eeCat">${cats.map(k=>`<option ${k===x.cat?"selected":""}>${esc(k)}</option>`).join("")}</select></label>
+      <div class="f">الفاتورة
+        ${x.invoiceId?`<div class="tools" style="margin:4px 0 0"><span class="up-note">مرفقة: ${esc(x.invoiceName||"فاتورة")}</span><label class="chk" style="padding:6px 10px"><input type="checkbox" id="eeDropInv"> حذف الفاتورة</label></div>`:`<div class="up-note">لا توجد فاتورة.</div>`}
+        <input class="inp" type="file" id="eeFile" accept="image/*,application/pdf" style="margin-top:6px"><small class="up-note">${x.invoiceId?"اختر ملفاً لاستبدال الفاتورة الحالية.":"اختر ملفاً لإرفاق فاتورة."}</small></div>
+      <div class="tools"><button class="btn pri" id="eeBtn" type="submit">حفظ التعديل</button><a class="btn" href="#custody-${cid}">إلغاء</a></div>
+      <div id="eeMsg" class="up-note" role="status"></div>
+    </form></div>`;
+}
+function bindExpenseEdit(cid,eid){
+  const f=$("#eeForm"); if(!f) return;
+  f.onsubmit=async e=>{ e.preventDefault(); const msg=$("#eeMsg"), b=$("#eeBtn");
+    const c=custCache[cid], x=(expCache.list||[]).find(y=>y.id===eid); if(!x) return;
+    const amount=num($("#eeAmount").value), desc=$("#eeDesc").value.trim(), date=$("#eeDate").value, cat=$("#eeCat").value, file=$("#eeFile").files[0], drop=$("#eeDropInv")&&$("#eeDropInv").checked;
+    if(!(amount>0)||!desc){ msg.className="up-warn"; msg.textContent="اكتب المبلغ والبيان."; return; }
+    b.disabled=true; msg.className="up-note"; msg.textContent="جارٍ الحفظ…";
+    try{
+      const upd={date,amount,desc,cat}; let oldInv=null;
+      if(file){ msg.textContent="جارٍ تجهيز الفاتورة…"; const data=await fileToInvoice(file);
+        const ref=await fb.db.collection("invoices").add({owner:c.owner,cid,name:file.name,type:data.slice(5,data.indexOf(";")),data,createdAt:Date.now()});
+        oldInv=x.invoiceId; upd.invoiceId=ref.id; upd.invoiceName=file.name; }
+      else if(drop){ oldInv=x.invoiceId; upd.invoiceId=null; upd.invoiceName=""; }
+      const batch=fb.db.batch();
+      batch.update(fb.db.collection("custodies").doc(cid).collection("expenses").doc(eid),upd);
+      const diff=amount-num(x.amount); if(diff) batch.update(fb.db.doc("custodies/"+cid),{spent:firebase.firestore.FieldValue.increment(diff)});
+      await batch.commit();
+      if(oldInv) fb.db.doc("invoices/"+oldInv).delete().catch(()=>{});
+      toast("حُفظ تعديل المصروف"); location.hash="custody-"+cid;
+    }catch(err){ msg.className="up-warn"; msg.textContent=(err&&err.msg)||errMsg(err); b.disabled=false; } };
+}
+
 function viewCustodyList(){
   const all=Object.values(custCache).sort(byDate(custSort,"createdAt"));
   const open=all.filter(c=>c.status!=="closed"), closed=all.filter(c=>c.status==="closed");
@@ -1684,7 +1775,7 @@ function subscribeExpenses(cid){
     expCache.list=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.createdAt-b.createdAt);
     const c=custCache[cid]; const sum=expCache.list.reduce((a,x)=>a+num(x.amount),0);
     if(c && c.status!=="closed" && Math.abs(num(c.spent)-sum)>0.001){ fb.db.doc("custodies/"+cid).update({spent:sum}).catch(()=>{}); }
-    if(route().cid===cid && !document.activeElement?.matches?.(".inp,textarea,select")) render(); },
+    const rr=route(); if(rr.cid===cid && (rr.page==="custone"||(rr.page==="expedit"&&!$("#eeForm"))) && !document.activeElement?.matches?.(".inp,textarea,select")) render(); },
     err=>{ expCache.list=[]; toast(errMsg(err)); });
 }
 function viewCustody(cid){
@@ -1720,7 +1811,7 @@ function viewCustody(cid){
       ${list==null?`<div class="up-note">جارٍ التحميل…</div>`: !list.length?`<div class="up-note">لم تُسجَّل مصروفات بعد.</div>`:`<div class="tbl-wrap"><table style="min-width:640px"><tr><th>م</th><th><button class="th-sort" id="expSortBtn">التاريخ ${expSort==="asc"?"▲":"▼"}</button></th><th>البيان</th><th>التصنيف</th><th>المبلغ</th><th>الفاتورة</th><th></th></tr>
         ${list.map((x,i)=>`<tr><td class="m num">${i+1}</td><td class="num" style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.desc)}</td><td style="white-space:nowrap">${esc(x.cat||"—")}</td><td class="num" style="white-space:nowrap">${fmt(num(x.amount))}</td>
           <td>${x.invoiceId?`<button class="btn" data-inv="${x.invoiceId}">عرض</button>`:`<span class="up-warn" style="font-size:12.5px">بدون فاتورة</span>`}</td>
-          <td>${open?`<button class="del" data-exdel="${x.id}" aria-label="حذف المصروف">×</button>`:""}</td></tr>`).join("")}
+          <td style="white-space:nowrap">${open||isAdmin()?`<a class="btn" href="#expense-${cid}-${x.id}" style="padding:5px 10px">تعديل</a>`:""}${open?`<button class="del" data-exdel="${x.id}" aria-label="حذف المصروف">×</button>`:""}</td></tr>`).join("")}
         <tr class="total"><td></td><td></td><td>الإجمالي</td><td></td><td class="num">${fmt(spent)}</td><td></td><td></td></tr></table></div>`}
     </div>
     ${!open?`<div class="card acct" style="margin-top:14px"><h3 class="h3" style="margin:0">تقرير المحاسب</h3>
@@ -1728,6 +1819,7 @@ function viewCustody(cid){
       ${(()=>{ const cats=[...new Set((expCache.list||[]).map(x=>x.cat||"غير مصنف"))]; const m=acctModes(cid); return cats.length?`<div class="acct-modes"><b>طريقة ظهور كل تصنيف في التقرير</b>${cats.map(k=>`<div class="acct-mode"><span>${esc(k)} <small>(${fmt((expCache.list||[]).filter(x=>(x.cat||"غير مصنف")===k).length)})</small></span><div class="seg"><label><input type="radio" name="am-${esc(k)}" data-acat="${esc(k)}" value="items" ${m[k]!=="group"?"checked":""}> كل فاتورة في سطر</label><label><input type="radio" name="am-${esc(k)}" data-acat="${esc(k)}" value="group" ${m[k]==="group"?"checked":""}> مبلغ كلي واحد</label></div></div>`).join("")}</div>`:""; })()}
       <div class="tools"><button class="btn pri" id="acPrint">طباعة تقرير المحاسب مع الفواتير</button><button class="btn" id="acXls">تحميل كشف Excel</button><button class="btn" id="acZip">تحميل الفواتير والكشف (ZIP)</button></div></div>`:""}
     <div class="tools" style="margin-top:14px">
+      ${canEditCust(c)?`<a class="btn" href="#custody-edit-${cid}">تعديل بيانات العهدة</a>`:""}
       <button class="btn" id="cuPrint">طباعة كشف العهدة</button>
       ${open?`<button class="btn" id="cuClose">تصفية العهدة وإغلاقها</button>`:(isAdmin()?`<button class="btn" id="cuReopen">إعادة فتح العهدة</button>`:"")}
       ${isAdmin()?`<button class="btn rdel" id="cuDel">حذف العهدة</button>`:""}
@@ -1821,6 +1913,8 @@ function bind(r){
   if(r.page==="users"){ bindUsers(); return; }
   if(r.page==="custnew"){ bindCustodyNew(); return; }
   if(r.page==="custone"){ bindCustody(r.cid); return; }
+  if(r.page==="custedit"){ bindCustodyEdit(r.cid); return; }
+  if(r.page==="expedit"){ bindExpenseEdit(r.cid,r.eid); return; }
   if(r.page==="cust"){ const ss=$("#custSortSel"); if(ss) ss.onchange=()=>{ custSort=ss.value; ls.set("tarteel_cust_sort",custSort); render(); }; return; }
   if(r.page==="home" && $("#mig")){ $("#mig").onclick=async()=>{ const b=$("#mig"); b.disabled=true; b.textContent="جارٍ النقل…"; const n=await migrateLocal(); toast(n?`نُقل ${n} تقرير إلى السحابة`:"لا توجد تقارير أحدث لنقلها"); b.disabled=false; b.textContent="نقل التقارير المحفوظة على هذا الجهاز إلى السحابة"; }; }
   if(r.page==="home" && $("#bkOut")){
